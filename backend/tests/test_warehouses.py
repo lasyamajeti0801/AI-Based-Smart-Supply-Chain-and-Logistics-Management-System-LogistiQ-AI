@@ -4,6 +4,7 @@ import pytest
 from accounts.models import User, UserRole
 from django.db import IntegrityError, transaction
 from organizations.models import Organization
+from products.models import Product
 from rest_framework.test import APIClient
 from warehouses.models import StorageLocation, Warehouse
 
@@ -96,3 +97,54 @@ def test_warehouse_capacity_and_location_api() -> None:
     )
     assert loc_resp.status_code == 201
     assert loc_resp.data["warehouse_code"] == "WCDC"
+
+
+@pytest.mark.django_db
+def test_bin_and_shelf_allocation_updates_load_and_blocks_overflow() -> None:
+    org = Organization.objects.create(name="Bin Alloc Org")
+    mgr = User.objects.create_user(
+        email="bin@alloc.test",
+        password="Password123!",
+        full_name="Bin Manager",
+        role=UserRole.WAREHOUSE_MANAGER,
+        organization=org,
+    )
+    wh = Warehouse.objects.create(organization=org, name="Bin Hub", code="BH", capacity=100)
+    loc = StorageLocation.objects.create(
+        organization=org, warehouse=wh, bin_code="A-01-01", max_capacity=50
+    )
+    prod = Product.objects.create(organization=org, sku="BIN-SKU-1", name="Crate")
+
+    client = APIClient()
+    client.force_authenticate(user=mgr)
+
+    alloc_ok = client.post(
+        "/api/warehouses/allocations/allocate/",
+        {"location_id": str(loc.id), "product_id": str(prod.id), "quantity": 35},
+        format="json",
+    )
+    assert alloc_ok.status_code == 200
+    assert alloc_ok.data["quantity"] == 35
+
+    loc.refresh_from_db()
+    wh.refresh_from_db()
+    assert loc.current_load == 35
+    assert wh.occupied_units == 35
+
+    # Overflow bin max_capacity (35 + 20 > 50)
+    alloc_bad = client.post(
+        "/api/warehouses/allocations/allocate/",
+        {"location_id": str(loc.id), "product_id": str(prod.id), "quantity": 20},
+        format="json",
+    )
+    assert alloc_bad.status_code == 400
+
+    rel_ok = client.post(
+        "/api/warehouses/allocations/release/",
+        {"location_id": str(loc.id), "product_id": str(prod.id), "quantity": 15},
+        format="json",
+    )
+    assert rel_ok.status_code == 200
+    assert rel_ok.data["quantity"] == 20
+    wh.refresh_from_db()
+    assert wh.occupied_units == 20
