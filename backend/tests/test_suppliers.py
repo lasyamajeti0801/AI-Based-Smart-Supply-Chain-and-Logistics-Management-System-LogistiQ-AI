@@ -1,10 +1,12 @@
 """Tests for Supplier, SupplierContract, and SupplierScorecard models."""
 
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 from accounts.models import User, UserRole
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import IntegrityError, transaction
+from django.utils import timezone
 from organizations.models import Organization
 from rest_framework.test import APIClient
 from suppliers.models import Supplier, SupplierContract, SupplierScorecard
@@ -120,3 +122,62 @@ def test_supplier_crud_registration_and_tenant_isolation() -> None:
     # Tenant B cannot access Tenant A supplier
     client.force_authenticate(user=admin_b)
     assert client.get(f"/api/suppliers/{sup_id}/").status_code == 404
+
+
+@pytest.mark.django_db
+def test_supplier_contracts_upload_validation_and_expiring(settings, tmp_path) -> None:
+    settings.MEDIA_ROOT = tmp_path
+    org = Organization.objects.create(name="Contract Org")
+    admin = User.objects.create_user(
+        email="contracts@org.test",
+        password="Password123!",
+        full_name="Contract Admin",
+        role=UserRole.ORG_ADMIN,
+        organization=org,
+    )
+    supplier = Supplier.objects.create(
+        organization=org,
+        name="EuroFreight",
+        code="EUF-01",
+        contact_email="contracts@euro.test",
+    )
+
+    client = APIClient()
+    client.force_authenticate(user=admin)
+
+    bad_file = SimpleUploadedFile("malware.exe", b"MZ", content_type="application/octet-stream")
+    bad_resp = client.post(
+        "/api/suppliers/contracts/",
+        {
+            "supplier": str(supplier.id),
+            "contract_number": "CTR-BAD",
+            "title": "Invalid Extension",
+            "start_date": "2026-01-01",
+            "end_date": "2026-12-31",
+            "document": bad_file,
+        },
+        format="multipart",
+    )
+    assert bad_resp.status_code == 400
+
+    today = timezone.now().date()
+    good_file = SimpleUploadedFile("msa.pdf", b"%PDF-1.4 mock", content_type="application/pdf")
+    good_resp = client.post(
+        "/api/suppliers/contracts/",
+        {
+            "supplier": str(supplier.id),
+            "contract_number": "CTR-GOOD",
+            "title": "Master Supply Agreement",
+            "start_date": str(today - timedelta(days=30)),
+            "end_date": str(today + timedelta(days=10)),
+            "document": good_file,
+        },
+        format="multipart",
+    )
+    assert good_resp.status_code == 201
+    assert good_resp.data["uploaded_by"] == admin.id
+
+    expiring_resp = client.get("/api/suppliers/contracts/expiring/")
+    assert expiring_resp.status_code == 200
+    assert len(expiring_resp.data) == 1
+    assert expiring_resp.data[0]["contract_number"] == "CTR-GOOD"

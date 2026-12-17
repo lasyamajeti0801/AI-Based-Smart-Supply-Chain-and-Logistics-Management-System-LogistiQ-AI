@@ -3,9 +3,10 @@
 from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
-from suppliers.views import SupplierViewSet
+from suppliers.views import SupplierContractViewSet, SupplierViewSet
 
 router = DefaultRouter()
+router.register("contracts", SupplierContractViewSet, basename="supplier-contract")
 router.register("", SupplierViewSet, basename="supplier")
 
 urlpatterns = [
