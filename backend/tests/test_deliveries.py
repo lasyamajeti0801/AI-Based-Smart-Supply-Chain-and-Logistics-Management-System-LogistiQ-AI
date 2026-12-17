@@ -209,4 +209,19 @@ def test_delivery_assignment_status_workflow_and_pod() -> None:
     assert delivery.status == DeliveryStatus.DELIVERED
     assert delivery.actual_delivered_at is not None
 
+    # Performance report and CSV export as WH manager
+    client.force_authenticate(user=wh_mgr)
+    report = client.get("/api/deliveries/performance-report/")
+    assert report.status_code == 200
+    assert report.data["total_deliveries"] == 1
+    assert report.data["delivered_count"] == 1
+    assert report.data["on_time_rate_pct"] == 100.0
+    assert report.data["pod_compliance_pct"] == 100.0
+    assert len(report.data["agent_leaderboard"]) == 1
+
+    csv_resp = client.get("/api/deliveries/export-csv/")
+    assert csv_resp.status_code == 200
+    assert "DEL-WF-1" in csv_resp.content.decode()
+
+
 

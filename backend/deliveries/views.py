@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import csv
+
 from accounts.models import User, UserRole
 from accounts.permissions import HasRolePermission
+from django.db.models import Avg, F, Sum
+from django.http import HttpResponse
 from django.utils.dateparse import parse_datetime
 from organizations.mixins import TenantScopedMixin
 from rest_framework import permissions, status, viewsets
@@ -40,7 +44,7 @@ class DeliveryViewSet(TenantScopedMixin, viewsets.ModelViewSet):
 
     @property
     def required_capability(self) -> str:
-        if self.action in {"list", "retrieve", "agents"}:
+        if self.action in {"list", "retrieve", "agents", "performance_report", "export_csv"}:
             return "deliveries:read"
         return "deliveries:write"
 
@@ -128,3 +132,63 @@ class DeliveryViewSet(TenantScopedMixin, viewsets.ModelViewSet):
             notes=str(request.data.get("notes", "")),
         )
         return Response(ProofOfDeliverySerializer(pod).data, status=status.HTTP_201_CREATED)
+
+    @action(detail=False, methods=["get"], url_path="performance-report")
+    def performance_report(self, request: Request) -> Response:
+        qs = self.get_queryset()
+        total = qs.count()
+        delivered_qs = qs.filter(status=DeliveryStatus.DELIVERED)
+        delivered = delivered_qs.count()
+        failed = qs.filter(status=DeliveryStatus.FAILED).count()
+        on_time = delivered_qs.filter(
+            actual_delivered_at__isnull=False,
+            actual_delivered_at__lte=F("scheduled_window_end"),
+        ).count()
+        pod_count = delivered_qs.filter(proof_of_delivery__isnull=False).count()
+        aggs = qs.aggregate(avg_dist=Avg("distance_km"), total_cost=Sum("estimated_cost"))
+
+        agent_stats: dict[str, dict] = {}
+        for d in qs:
+            active = next((a for a in d.assignments.all() if a.is_active), None)
+            if active is None:
+                continue
+            key = str(active.agent_id)
+            bucket = agent_stats.setdefault(
+                key,
+                {
+                    "agent_id": key,
+                    "agent_name": active.agent.full_name,
+                    "assigned": 0,
+                    "delivered": 0,
+                    "on_time": 0,
+                },
+            )
+            bucket["assigned"] += 1
+            if d.status == DeliveryStatus.DELIVERED:
+                bucket["delivered"] += 1
+                if d.actual_delivered_at and d.actual_delivered_at <= d.scheduled_window_end:
+                    bucket["on_time"] += 1
+
+        return Response(
+            {
+                "total_deliveries": total,
+                "delivered_count": delivered,
+                "failed_count": failed,
+                "on_time_count": on_time,
+                "on_time_rate_pct": round((on_time / delivered) * 100.0, 2) if delivered else 0.0,
+                "pod_compliance_pct": round((pod_count / delivered) * 100.0, 2) if delivered else 0.0,
+                "avg_distance_km": round(float(aggs["avg_dist"] or 0.0), 2),
+                "total_estimated_cost": float(aggs["total_cost"] or 0.0),
+                "agent_leaderboard": list(agent_stats.values()),
+            }
+        )
+
+    @action(detail=False, methods=["get"], url_path="export-csv")
+    def export_csv(self, request: Request) -> HttpResponse:
+        response = HttpResponse(content_type="text/csv")
+        response["Content-Disposition"] = 'attachment; filename="deliveries_report.csv"'
+        writer = csv.writer(response)
+        writer.writerow(["delivery_number", "recipient_name", "status", "distance_km", "estimated_cost"])
+        for d in self.get_queryset():
+            writer.writerow([d.delivery_number, d.recipient_name, d.status, d.distance_km, d.estimated_cost])
+        return response
