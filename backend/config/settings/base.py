@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import os
+import sys
 from datetime import timedelta
 from pathlib import Path
 
 from config.env import get_cache_config, get_database_config, load_environment
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
-load_environment(BASE_DIR.parent)
+REPO_ROOT = BASE_DIR.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+load_environment(REPO_ROOT)
 
 SECRET_KEY = os.getenv("DJANGO_SECRET_KEY", "dev-insecure-change-me-in-production")
 DEBUG = os.getenv("DJANGO_DEBUG", "False").lower() in {"1", "true", "yes"}
@@ -48,6 +52,7 @@ LOCAL_APPS: list[str] = [
     "warehouses",
     "procurement",
     "orders",
+    "analytics",
 ]
 
 INSTALLED_APPS = DJANGO_APPS + THIRD_PARTY_APPS + LOCAL_APPS
