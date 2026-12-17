@@ -3,6 +3,10 @@
 import pytest
 
 from ml.inventory_optimization.eoq import calculate_eoq, evaluate_eoq_with_discounts
+from ml.inventory_optimization.safety_stock import (
+    calculate_safety_stock,
+    estimate_safety_stock_from_history,
+)
 
 
 def test_calculate_eoq_exact_equilibrium() -> None:
@@ -27,3 +31,21 @@ def test_eoq_with_quantity_discounts_and_validation() -> None:
 
     with pytest.raises(ValueError):
         calculate_eoq(annual_demand=100, ordering_cost=20, holding_cost_per_unit=0)
+
+
+def test_safety_stock_increases_with_service_level_and_variability() -> None:
+    ss_95 = calculate_safety_stock(
+        avg_daily_demand=25, demand_std=6, avg_lead_time_days=7, lead_time_std_days=1.5, service_level=0.95
+    )
+    ss_99 = calculate_safety_stock(
+        avg_daily_demand=25, demand_std=6, avg_lead_time_days=7, lead_time_std_days=1.5, service_level=0.99
+    )
+    assert ss_99.safety_stock_units > ss_95.safety_stock_units
+    assert ss_95.z_score == pytest.approx(1.6449, abs=0.01)
+
+    hist_ss = estimate_safety_stock_from_history(
+        daily_demands=[20, 24, 18, 30, 26, 22, 25],
+        lead_times_days=[6, 7, 8, 7],
+        service_level=0.95,
+    )
+    assert hist_ss.safety_stock_units > 0
