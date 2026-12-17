@@ -211,3 +211,92 @@ class InventoryManagerDashboardView(APIView):
                 "low_stock_items": low_stock_items,
             }
         )
+
+
+class SupplierDashboardView(APIView):
+    """Supplier portal summary for purchase orders and fulfillment metrics."""
+
+    permission_classes = [permissions.IsAuthenticated, HasRolePermission]
+    allowed_roles = {UserRole.SUPER_ADMIN, UserRole.ORG_ADMIN, UserRole.SUPPLIER}
+
+    @extend_schema(responses={200: dict})
+    def get(self, request: Request) -> Response:
+        org = _resolve_target_org(request)
+        if not org:
+            return Response({"role": request.user.role, "kpis": {}, "recent_orders": []})
+        po_model = _safe_model("procurement", "PurchaseOrder")
+        po_qs = po_model.objects.filter(organization=org) if po_model else None
+        open_pos = po_qs.exclude(status="RECEIVED").count() if po_qs is not None else 0
+        total_pos = po_qs.count() if po_qs is not None else 0
+        return Response(
+            {
+                "role": request.user.role,
+                "organization_name": org.name,
+                "kpis": {
+                    "total_purchase_orders": total_pos,
+                    "open_purchase_orders": open_pos,
+                    "supplier_contacts": User.objects.filter(
+                        organization=org, role=UserRole.SUPPLIER, is_active=True
+                    ).count(),
+                },
+                "recent_orders": [],
+            }
+        )
+
+
+class CustomerDashboardView(APIView):
+    """Customer order history and live shipment visibility summary."""
+
+    permission_classes = [permissions.IsAuthenticated, HasRolePermission]
+    allowed_roles = {UserRole.SUPER_ADMIN, UserRole.ORG_ADMIN, UserRole.CUSTOMER}
+
+    @extend_schema(responses={200: dict})
+    def get(self, request: Request) -> Response:
+        org = _resolve_target_org(request)
+        if not org:
+            return Response({"role": request.user.role, "kpis": {}, "orders": []})
+        order_model = _safe_model("orders", "SalesOrder")
+        orders_qs = order_model.objects.filter(organization=org) if order_model else None
+        if orders_qs is not None and request.user.role == UserRole.CUSTOMER:
+            orders_qs = orders_qs.filter(created_by=request.user)
+        return Response(
+            {
+                "role": request.user.role,
+                "organization_name": org.name,
+                "kpis": {
+                    "total_orders": orders_qs.count() if orders_qs is not None else 0,
+                    "in_transit_orders": orders_qs.filter(status="SHIPPED").count()
+                    if orders_qs is not None
+                    else 0,
+                },
+                "orders": [],
+            }
+        )
+
+
+class DeliveryAgentDashboardView(APIView):
+    """Delivery agent assigned stops and proof-of-delivery summary."""
+
+    permission_classes = [permissions.IsAuthenticated, HasRolePermission]
+    allowed_roles = {UserRole.SUPER_ADMIN, UserRole.ORG_ADMIN, UserRole.DELIVERY_AGENT}
+
+    @extend_schema(responses={200: dict})
+    def get(self, request: Request) -> Response:
+        org = _resolve_target_org(request)
+        if not org:
+            return Response({"role": request.user.role, "kpis": {}, "assignments": []})
+        delivery_model = _safe_model("deliveries", "Delivery")
+        del_qs = delivery_model.objects.filter(organization=org) if delivery_model else None
+        return Response(
+            {
+                "role": request.user.role,
+                "organization_name": org.name,
+                "kpis": {
+                    "assigned_deliveries": del_qs.count() if del_qs is not None else 0,
+                    "completed_deliveries": del_qs.filter(status="DELIVERED").count()
+                    if del_qs is not None
+                    else 0,
+                },
+                "assignments": [],
+            }
+        )
