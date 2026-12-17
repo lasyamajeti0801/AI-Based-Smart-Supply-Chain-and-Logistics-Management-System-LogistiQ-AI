@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Route, Routes } from "react-router-dom";
 import { AuthProvider } from "./context/AuthContext";
 import { AppShell } from "./layouts/AppShell";
+import { AnalystDashboardPage } from "./pages/dashboards/AnalystDashboardPage";
 import { CustomerDashboardPage } from "./pages/dashboards/CustomerDashboardPage";
 import { DeliveryAgentDashboardPage } from "./pages/dashboards/DeliveryAgentDashboardPage";
 import { InventoryDashboardPage } from "./pages/dashboards/InventoryDashboardPage";
@@ -29,6 +30,7 @@ export function AppRoutes() {
           <Route path="/dashboard/supplier" element={<SupplierDashboardPage />} />
           <Route path="/dashboard/customer" element={<CustomerDashboardPage />} />
           <Route path="/dashboard/delivery" element={<DeliveryAgentDashboardPage />} />
+          <Route path="/dashboard/analyst" element={<AnalystDashboardPage />} />
           <Route path="*" element={<NotFoundPage />} />
         </Routes>
       </AppShell>

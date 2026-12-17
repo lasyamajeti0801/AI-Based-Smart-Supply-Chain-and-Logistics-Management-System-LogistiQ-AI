@@ -3,6 +3,7 @@
 from django.urls import path
 
 from dashboards.views import (
+    AnalystDashboardView,
     CustomerDashboardView,
     DeliveryAgentDashboardView,
     InventoryManagerDashboardView,
@@ -28,4 +29,5 @@ urlpatterns = [
     path("supplier/", SupplierDashboardView.as_view(), name="dashboard-supplier"),
     path("customer/", CustomerDashboardView.as_view(), name="dashboard-customer"),
     path("delivery-agent/", DeliveryAgentDashboardView.as_view(), name="dashboard-delivery-agent"),
+    path("analyst/", AnalystDashboardView.as_view(), name="dashboard-analyst"),
 ]
