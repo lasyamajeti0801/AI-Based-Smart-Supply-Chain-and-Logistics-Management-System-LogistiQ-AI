@@ -163,4 +163,28 @@ def test_vehicle_maintenance_scheduling_and_status_sync() -> None:
     veh.refresh_from_db()
     assert veh.status == VehicleStatus.AVAILABLE
 
+    fuel_resp = client.post(
+        "/api/fleet/fuel-logs/",
+        {
+            "vehicle": str(veh.id),
+            "logged_date": "2026-05-02",
+            "liters": 50.0,
+            "total_cost": "100.00",
+            "odometer_km": 68600.0,
+            "distance_since_last_km": 600.0,
+        },
+        format="json",
+    )
+    assert fuel_resp.status_code == 201
+    veh.refresh_from_db()
+    assert veh.odometer_km == 68600.0
+
+    analytics = client.get("/api/fleet/fuel-logs/cost-analytics/")
+    assert analytics.status_code == 200
+    assert analytics.data["total_fuel_cost"] == 100.0
+    assert analytics.data["total_maintenance_cost"] == 350.0
+    assert analytics.data["total_operational_cost"] == 450.0
+    assert analytics.data["avg_km_per_liter"] == 12.0
+
+
 
