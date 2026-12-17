@@ -300,3 +300,54 @@ class DeliveryAgentDashboardView(APIView):
                 "assignments": [],
             }
         )
+
+
+class AnalystDashboardView(APIView):
+    """Cross-domain supply chain KPI summary for Supply Chain Analysts."""
+
+    permission_classes = [permissions.IsAuthenticated, HasRolePermission]
+    required_capability = "analytics:read"
+
+    @extend_schema(responses={200: dict})
+    def get(self, request: Request) -> Response:
+        org = _resolve_target_org(request)
+        if not org:
+            return Response(
+                {
+                    "role": request.user.role,
+                    "kpis": {},
+                    "domain_summary": [],
+                }
+            )
+
+        domain_models = [
+            ("Suppliers", "suppliers", "Supplier"),
+            ("Products", "products", "Product"),
+            ("Warehouses", "warehouses", "Warehouse"),
+            ("Purchase Orders", "procurement", "PurchaseOrder"),
+            ("Sales Orders", "orders", "SalesOrder"),
+            ("Deliveries", "deliveries", "Delivery"),
+        ]
+        domain_summary = []
+        counts: dict[str, int] = {}
+        for label, app_label, model_name in domain_models:
+            model = _safe_model(app_label, model_name)
+            val = model.objects.filter(organization=org).count() if model is not None else 0
+            counts[label] = val
+            domain_summary.append({"domain": label, "records": val})
+
+        active_users = User.objects.filter(organization=org, is_active=True).count()
+        return Response(
+            {
+                "role": request.user.role,
+                "organization_name": org.name,
+                "kpis": {
+                    "active_users": active_users,
+                    "suppliers": counts["Suppliers"],
+                    "products": counts["Products"],
+                    "warehouses": counts["Warehouses"],
+                    "orders": counts["Sales Orders"],
+                },
+                "domain_summary": domain_summary,
+            }
+        )

@@ -150,3 +150,21 @@ def test_supplier_customer_and_delivery_agent_dashboards() -> None:
     client.force_authenticate(user=agent)
     assert client.get("/api/dashboards/delivery-agent/").status_code == 200
     assert client.get("/api/dashboards/supplier/").status_code == 403
+
+
+@pytest.mark.django_db
+def test_analyst_dashboard_returns_domain_summary() -> None:
+    org = Organization.objects.create(name="Analytics Corp")
+    analyst = User.objects.create_user(
+        email="analyst@analytics.test",
+        password="Password123!",
+        full_name="Lead Analyst",
+        role=UserRole.ANALYST,
+        organization=org,
+    )
+    client = APIClient()
+    client.force_authenticate(user=analyst)
+    resp = client.get("/api/dashboards/analyst/")
+    assert resp.status_code == 200
+    assert resp.data["kpis"]["active_users"] == 1
+    assert len(resp.data["domain_summary"]) == 6
