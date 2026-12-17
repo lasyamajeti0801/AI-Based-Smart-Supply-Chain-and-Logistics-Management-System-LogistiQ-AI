@@ -5,10 +5,16 @@ from django.http import HttpResponse
 from organizations.mixins import TenantScopedMixin
 from rest_framework import permissions, status, viewsets
 from rest_framework.decorators import action
+from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.request import Request
 from rest_framework.response import Response
 
 from products.barcodes import generate_ean13_barcode, generate_sku, render_barcode_svg
+from products.import_export import (
+    export_products_csv,
+    export_products_xlsx,
+    import_products_from_file,
+)
 from products.models import Category, Product
 from products.serializers import CategorySerializer, ProductSerializer
 
@@ -78,3 +84,41 @@ class ProductViewSet(TenantScopedMixin, viewsets.ModelViewSet):
         code = product.barcode or product.sku
         svg = render_barcode_svg(code=code, label=product.name)
         return HttpResponse(svg, content_type="image/svg+xml")
+
+    @action(detail=False, methods=["get"], url_path="export")
+    def export_catalog(self, request: Request) -> HttpResponse:
+        file_format = request.query_params.get("file_format", "csv").lower()
+        qs = self.filter_queryset(self.get_queryset())
+        if file_format == "xlsx":
+            payload = export_products_xlsx(qs)
+            resp = HttpResponse(
+                payload,
+                content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            )
+            resp["Content-Disposition"] = 'attachment; filename="products.xlsx"'
+            return resp
+        payload = export_products_csv(qs)
+        resp = HttpResponse(payload, content_type="text/csv")
+        resp["Content-Disposition"] = 'attachment; filename="products.csv"'
+        return resp
+
+    @action(
+        detail=False,
+        methods=["post"],
+        url_path="import",
+        parser_classes=[MultiPartParser, FormParser, JSONParser],
+    )
+    def import_catalog(self, request: Request) -> Response:
+        uploaded = request.FILES.get("file")
+        if uploaded is None:
+            return Response({"detail": "file field is required."}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            result = import_products_from_file(
+                uploaded.name,
+                uploaded.read(),
+                request.user.organization,
+            )
+        except ValueError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        code = status.HTTP_400_BAD_REQUEST if result["errors"] else status.HTTP_200_OK
+        return Response(result, status=code)
