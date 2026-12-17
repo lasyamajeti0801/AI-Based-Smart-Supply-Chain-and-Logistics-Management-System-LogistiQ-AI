@@ -3,9 +3,11 @@
 from datetime import timedelta
 
 import pytest
+from accounts.models import User, UserRole
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 from organizations.models import Organization
+from rest_framework.test import APIClient
 from shipments.models import Shipment, ShipmentEvent, ShipmentStatus
 
 
@@ -43,3 +45,58 @@ def test_shipment_and_event_models() -> None:
         status_after=ShipmentStatus.IN_TRANSIT,
     )
     assert evt.shipment == ship
+
+
+@pytest.mark.django_db
+def test_shipment_event_management_api() -> None:
+    org = Organization.objects.create(name="TransitOrg")
+    admin = User.objects.create_user(
+        email="ops@transit.com",
+        password="Password123!",
+        full_name="Ops",
+        role=UserRole.ORG_ADMIN,
+        organization=org,
+    )
+    client = APIClient()
+    client.force_authenticate(user=admin)
+
+    now = timezone.now()
+    created = client.post(
+        "/api/shipments/",
+        {
+            "origin_name": "Austin Warehouse",
+            "origin_lat": 30.2672,
+            "origin_lng": -97.7431,
+            "destination_name": "Dallas DC",
+            "destination_lat": 32.7767,
+            "destination_lng": -96.7970,
+            "scheduled_eta": (now + timedelta(hours=5)).isoformat(),
+        },
+        format="json",
+    )
+    assert created.status_code == 201
+    ship_id = created.data["id"]
+    trk = created.data["tracking_number"]
+    assert trk.startswith("TRK-")
+    assert created.data["total_distance_km"] > 280.0
+
+    # Record midpoint checkpoint (Waco, TX)
+    evt_resp = client.post(
+        f"/api/shipments/{ship_id}/record-event/",
+        {
+            "event_type": "CHECKPOINT",
+            "location_name": "Waco I-35",
+            "latitude": 31.5493,
+            "longitude": -97.1467,
+            "status_after": ShipmentStatus.IN_TRANSIT,
+        },
+        format="json",
+    )
+    assert evt_resp.status_code == 201
+    assert evt_resp.data["shipment"]["remaining_distance_km"] < created.data["total_distance_km"]
+
+    # Lookup by tracking number
+    lookup = client.get(f"/api/shipments/track/{trk}/")
+    assert lookup.status_code == 200
+    assert len(lookup.data["events"]) == 1
+
