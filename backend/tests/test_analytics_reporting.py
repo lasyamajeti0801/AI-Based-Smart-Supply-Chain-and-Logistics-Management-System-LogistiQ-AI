@@ -114,4 +114,10 @@ def test_centralized_business_analytics_overview_api() -> None:
     assert csv_resp.status_code == 200
     assert "Gross Revenue" in csv_resp.content.decode()
 
+    rec_resp = client.get("/api/analytics/recommendations/?q=inventory")
+    assert rec_resp.status_code == 200
+    assert rec_resp.data["count"] >= 1
+    assert any(r["domain"] == "inventory" for r in rec_resp.data["recommendations"])
+
+
 

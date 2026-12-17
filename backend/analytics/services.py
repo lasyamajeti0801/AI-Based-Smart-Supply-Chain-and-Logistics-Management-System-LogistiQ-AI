@@ -186,3 +186,119 @@ def compute_financial_analytics(org: Organization) -> dict[str, object]:
         "net_operating_margin": net_margin,
         "monthly_trend": monthly_series,
     }
+
+
+def generate_executive_recommendations(
+    org: Organization,
+    *,
+    topic_query: str = "",
+) -> dict[str, object]:
+    """Produce data-driven recommendations grounded strictly in live tenant records."""
+    recommendations: list[dict[str, object]] = []
+
+    low_items = list(
+        InventoryItem.objects.filter(
+            organization=org,
+            quantity__lte=F("reorder_level") + F("reserved_quantity"),
+        ).select_related("product")[:5]
+    )
+    if low_items:
+        skus = ", ".join(item.product.sku for item in low_items)
+        recommendations.append(
+            {
+                "domain": "inventory",
+                "priority": "HIGH",
+                "title": f"Replenish {len(low_items)} low-stock SKU(s)",
+                "detail": f"Active SKUs at or below reorder threshold: {skus}. Review dynamic ROP recommendations.",
+                "action_path": "/stock-optimization",
+            }
+        )
+
+    risky_suppliers = list(
+        Supplier.objects.filter(
+            organization=org,
+            status=SupplierStatus.ACTIVE,
+            reliability_score__lt=85.0,
+        )[:5]
+    )
+    if risky_suppliers:
+        names = ", ".join(f"{s.name} ({s.reliability_score:.1f}%)" for s in risky_suppliers)
+        recommendations.append(
+            {
+                "domain": "suppliers",
+                "priority": "HIGH",
+                "title": f"Audit {len(risky_suppliers)} underperforming supplier(s)",
+                "detail": f"Suppliers below 85% reliability: {names}. Inspect SHAP drivers and alternate sourcing.",
+                "action_path": "/supplier-risk",
+            }
+        )
+
+    high_util_wh = [
+        wh for wh in Warehouse.objects.filter(organization=org, is_active=True) if wh.utilization_pct >= 85.0
+    ]
+    if high_util_wh:
+        wh_list = ", ".join(f"{w.code} ({w.utilization_pct}%)" for w in high_util_wh)
+        recommendations.append(
+            {
+                "domain": "warehouses",
+                "priority": "MEDIUM",
+                "title": f"Rebalance capacity across {len(high_util_wh)} facility(ies)",
+                "detail": f"High storage pressure detected at {wh_list}. Transfer excess stock or expand bin allocations.",
+                "action_path": "/warehouses",
+            }
+        )
+
+    delayed_ships = Shipment.objects.filter(organization=org, status=ShipmentStatus.DELAYED).count()
+    pending_deliv = Delivery.objects.filter(organization=org, status=DeliveryStatus.SCHEDULED).count()
+    if delayed_ships > 0 or pending_deliv > 0:
+        recommendations.append(
+            {
+                "domain": "logistics",
+                "priority": "HIGH" if delayed_ships > 0 else "MEDIUM",
+                "title": "Optimize active delivery & transit schedules",
+                "detail": f"Detected {delayed_ships} delayed shipment(s) and {pending_deliv} unassigned scheduled delivery(ies).",
+                "action_path": "/route-optimization",
+            }
+        )
+
+    fin = compute_financial_analytics(org)
+    if fin["total_operating_expense"] > 0:
+        exp = fin["expenditure_breakdown"]
+        top_category = max(exp, key=lambda k: exp[k])
+        recommendations.append(
+            {
+                "domain": "costs",
+                "priority": "INFO",
+                "title": f"Cost concentration in {top_category.replace('_', ' ')}",
+                "detail": (
+                    f"Net revenue is ${fin['net_revenue']:.2f} against ${fin['total_operating_expense']:.2f} "
+                    f"operating spend (largest driver: {top_category.replace('_', ' ')} at ${exp[top_category]:.2f})."
+                ),
+                "action_path": "/analytics/logistics",
+            }
+        )
+
+    query_l = topic_query.strip().lower()
+    if query_l:
+        filtered = [
+            r
+            for r in recommendations
+            if query_l in str(r["domain"]).lower()
+            or query_l in str(r["title"]).lower()
+            or query_l in str(r["detail"]).lower()
+        ]
+    else:
+        filtered = recommendations
+
+    return {
+        "query": topic_query,
+        "count": len(filtered),
+        "recommendations": filtered,
+        "grounded_metrics": {
+            "net_revenue": fin["net_revenue"],
+            "total_operating_expense": fin["total_operating_expense"],
+            "low_stock_skus": len(low_items),
+            "underperforming_suppliers": len(risky_suppliers),
+            "delayed_shipments": delayed_ships,
+        },
+    }
