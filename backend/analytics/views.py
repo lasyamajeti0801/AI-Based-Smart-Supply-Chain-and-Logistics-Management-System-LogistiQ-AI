@@ -27,6 +27,7 @@ from analytics.serializers import (
     ForecastRunSerializer,
     MLDatasetSerializer,
 )
+from analytics.services import compute_centralized_overview
 from ml.forecasting.lstm_model import forecast_lstm
 from ml.forecasting.statistical import forecast_statistical
 from ml.forecasting.xgboost_model import forecast_xgboost
@@ -291,3 +292,19 @@ class StockOptimizationView(APIView):
         except (TypeError, ValueError) as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
         return Response(dataclasses.asdict(assessment))
+
+
+class BusinessAnalyticsOverviewView(APIView):
+    """Centralized cross-module operational KPI overview per tenant."""
+
+    permission_classes = [permissions.IsAuthenticated, TenantHeaderPermission, HasRolePermission]
+
+    @property
+    def required_capability(self) -> str:
+        return "analytics:read"
+
+    def get(self, request: Request) -> Response:
+        org = request.user.organization
+        if org is None:
+            return Response({"detail": "Organization required."}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(compute_centralized_overview(org))
