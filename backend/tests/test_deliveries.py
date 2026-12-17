@@ -127,3 +127,86 @@ def test_delivery_scheduling_and_reschedule_api() -> None:
     denied = client.get("/api/deliveries/")
     assert denied.status_code == 403
 
+
+@pytest.mark.django_db
+def test_delivery_assignment_status_workflow_and_pod() -> None:
+    org_a = Organization.objects.create(name="OrgAlpha")
+    org_b = Organization.objects.create(name="OrgBeta")
+    wh_mgr = User.objects.create_user(
+        email="wh@alpha.com",
+        password="Password123!",
+        full_name="WH Manager",
+        role=UserRole.WAREHOUSE_MANAGER,
+        organization=org_a,
+    )
+    agent1 = User.objects.create_user(
+        email="a1@alpha.com",
+        password="Password123!",
+        full_name="Agent Alpha 1",
+        role=UserRole.DELIVERY_AGENT,
+        organization=org_a,
+    )
+    agent_other = User.objects.create_user(
+        email="a2@beta.com",
+        password="Password123!",
+        full_name="Agent Beta",
+        role=UserRole.DELIVERY_AGENT,
+        organization=org_b,
+    )
+
+    now = timezone.now()
+    delivery = Delivery.objects.create(
+        organization=org_a,
+        delivery_number="DEL-WF-1",
+        recipient_name="Retail Store 5",
+        destination_address="50 Market Ave",
+        scheduled_window_start=now + timedelta(hours=1),
+        scheduled_window_end=now + timedelta(hours=4),
+        distance_km=9.0,
+    )
+
+    client = APIClient()
+    client.force_authenticate(user=wh_mgr)
+
+    # Cross-org agent blocked
+    cross = client.post(
+        f"/api/deliveries/{delivery.id}/assign/",
+        {"agent": str(agent_other.id), "vehicle_label": "VAN-9"},
+        format="json",
+    )
+    assert cross.status_code == 400
+
+    # Valid assignment
+    assign_resp = client.post(
+        f"/api/deliveries/{delivery.id}/assign/",
+        {"agent": str(agent1.id), "vehicle_label": "VAN-1"},
+        format="json",
+    )
+    assert assign_resp.status_code == 201
+
+    # Switch to agent1: can list their assigned delivery and advance status
+    client.force_authenticate(user=agent1)
+    assert client.get("/api/deliveries/").data["count"] == 1
+    assert client.post(
+        f"/api/deliveries/{delivery.id}/update-status/",
+        {"status": DeliveryStatus.PICKED_UP},
+        format="json",
+    ).status_code == 200
+    assert client.post(
+        f"/api/deliveries/{delivery.id}/update-status/",
+        {"status": DeliveryStatus.IN_TRANSIT},
+        format="json",
+    ).status_code == 200
+
+    # POD capture finalizes delivery
+    pod_resp = client.post(
+        f"/api/deliveries/{delivery.id}/proof-of-delivery/",
+        {"recipient_name": "Store Lead", "signature_code": "OK-777"},
+        format="json",
+    )
+    assert pod_resp.status_code == 201
+    delivery.refresh_from_db()
+    assert delivery.status == DeliveryStatus.DELIVERED
+    assert delivery.actual_delivered_at is not None
+
+
