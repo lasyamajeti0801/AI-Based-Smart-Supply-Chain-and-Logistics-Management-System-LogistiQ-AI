@@ -111,3 +111,42 @@ def test_warehouse_and_inventory_dashboards_enforce_capabilities() -> None:
     inv_resp = client.get("/api/dashboards/inventory-manager/")
     assert inv_resp.status_code == 200
     assert inv_resp.data["kpis"]["default_reorder_threshold"] == 25
+
+
+@pytest.mark.django_db
+def test_supplier_customer_and_delivery_agent_dashboards() -> None:
+    org = Organization.objects.create(name="Partner Org")
+    supplier = User.objects.create_user(
+        email="sup@partner.test",
+        password="Password123!",
+        full_name="Supplier User",
+        role=UserRole.SUPPLIER,
+        organization=org,
+    )
+    customer = User.objects.create_user(
+        email="cust@partner.test",
+        password="Password123!",
+        full_name="Customer User",
+        role=UserRole.CUSTOMER,
+        organization=org,
+    )
+    agent = User.objects.create_user(
+        email="agent@partner.test",
+        password="Password123!",
+        full_name="Delivery Agent",
+        role=UserRole.DELIVERY_AGENT,
+        organization=org,
+    )
+
+    client = APIClient()
+    client.force_authenticate(user=supplier)
+    assert client.get("/api/dashboards/supplier/").status_code == 200
+    assert client.get("/api/dashboards/customer/").status_code == 403
+
+    client.force_authenticate(user=customer)
+    assert client.get("/api/dashboards/customer/").status_code == 200
+    assert client.get("/api/dashboards/delivery-agent/").status_code == 403
+
+    client.force_authenticate(user=agent)
+    assert client.get("/api/dashboards/delivery-agent/").status_code == 200
+    assert client.get("/api/dashboards/supplier/").status_code == 403

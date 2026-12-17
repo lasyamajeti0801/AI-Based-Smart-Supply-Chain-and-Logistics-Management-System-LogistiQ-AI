@@ -2,9 +2,12 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Route, Routes } from "react-router-dom";
 import { AuthProvider } from "./context/AuthContext";
 import { AppShell } from "./layouts/AppShell";
+import { CustomerDashboardPage } from "./pages/dashboards/CustomerDashboardPage";
+import { DeliveryAgentDashboardPage } from "./pages/dashboards/DeliveryAgentDashboardPage";
 import { InventoryDashboardPage } from "./pages/dashboards/InventoryDashboardPage";
 import { OrgAdminDashboardPage } from "./pages/dashboards/OrgAdminDashboardPage";
 import { SuperAdminDashboardPage } from "./pages/dashboards/SuperAdminDashboardPage";
+import { SupplierDashboardPage } from "./pages/dashboards/SupplierDashboardPage";
 import { WarehouseDashboardPage } from "./pages/dashboards/WarehouseDashboardPage";
 import { LandingPage } from "./pages/LandingPage";
 import { LoginPage } from "./pages/LoginPage";
@@ -23,6 +26,9 @@ export function AppRoutes() {
           <Route path="/dashboard/org-admin" element={<OrgAdminDashboardPage />} />
           <Route path="/dashboard/warehouse" element={<WarehouseDashboardPage />} />
           <Route path="/dashboard/inventory" element={<InventoryDashboardPage />} />
+          <Route path="/dashboard/supplier" element={<SupplierDashboardPage />} />
+          <Route path="/dashboard/customer" element={<CustomerDashboardPage />} />
+          <Route path="/dashboard/delivery" element={<DeliveryAgentDashboardPage />} />
           <Route path="*" element={<NotFoundPage />} />
         </Routes>
       </AppShell>
