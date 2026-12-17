@@ -2,6 +2,7 @@
 
 import pytest
 
+from ml.supplier_risk.anomaly import SupplierTransactionInput, detect_supplier_anomalies
 from ml.supplier_risk.classifier import classify_supplier_risk
 from ml.supplier_risk.features import (
     RISK_FEATURE_COLUMNS,
@@ -58,4 +59,18 @@ def test_random_forest_supplier_risk_classifier() -> None:
     assert risky_pred.risk_tier == "HIGH"
     assert safe_pred.risk_tier == "LOW"
     assert float(report.evaluation_metrics["roc_auc"]) > 0.8
+
+
+def test_isolation_forest_flags_anomalous_supplier_invoice() -> None:
+    txs = [
+        SupplierTransactionInput(f"PO-{i}", "sup-1", 1200.0 + i * 25.0, 0.5, 0.5, 0.0)
+        for i in range(12)
+    ]
+    txs.append(
+        SupplierTransactionInput("PO-SPIKE", "sup-2", 9500.0, 24.0, 11.0, 35.0)
+    )
+    results = detect_supplier_anomalies(txs)
+    flagged = [r for r in results if r.is_anomaly]
+    assert any(r.transaction_id == "PO-SPIKE" and r.severity == "HIGH" for r in flagged)
+
 
