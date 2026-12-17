@@ -2,6 +2,7 @@
 
 import pytest
 
+from ml.supplier_risk.classifier import classify_supplier_risk
 from ml.supplier_risk.features import (
     RISK_FEATURE_COLUMNS,
     SupplierPerformanceInput,
@@ -47,3 +48,14 @@ def test_build_supplier_feature_matrix() -> None:
 
     with pytest.raises(ValueError):
         build_supplier_feature_matrix([])
+
+
+def test_random_forest_supplier_risk_classifier() -> None:
+    report = classify_supplier_risk(sample_suppliers())
+    assert len(report.predictions) == 2
+    safe_pred, risky_pred = report.predictions
+    assert risky_pred.high_risk_probability > safe_pred.high_risk_probability
+    assert risky_pred.risk_tier == "HIGH"
+    assert safe_pred.risk_tier == "LOW"
+    assert float(report.evaluation_metrics["roc_auc"]) > 0.8
+
