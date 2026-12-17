@@ -194,3 +194,28 @@ def test_picking_and_packing_state_transitions() -> None:
     assert done_resp.status_code == 200
     assert done_resp.data["status"] == "COMPLETED"
     assert done_resp.data["completed_at"] is not None
+
+
+@pytest.mark.django_db
+def test_warehouse_utilization_analytics_endpoint() -> None:
+    org = Organization.objects.create(name="Util Org")
+    mgr = User.objects.create_user(
+        email="util@wh.test",
+        password="Password123!",
+        full_name="Util Manager",
+        role=UserRole.WAREHOUSE_MANAGER,
+        organization=org,
+    )
+    wh = Warehouse.objects.create(
+        organization=org, name="North Hub", code="NH-1", capacity=1000, occupied_units=400
+    )
+    StorageLocation.objects.create(
+        organization=org, warehouse=wh, zone="A", bin_code="A-01", max_capacity=500, current_load=400
+    )
+
+    client = APIClient()
+    client.force_authenticate(user=mgr)
+    resp = client.get("/api/warehouses/utilization/")
+    assert resp.status_code == 200
+    assert resp.data["summary"]["overall_utilization_pct"] == 40.0
+    assert resp.data["facilities"][0]["zones"][0]["zone"] == "A"

@@ -1,6 +1,7 @@
 """Warehouse and storage location ViewSets with capacity validation."""
 
 from accounts.permissions import HasRolePermission
+from django.db.models import Sum
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema
 from organizations.mixins import TenantScopedMixin
@@ -59,6 +60,47 @@ class WarehouseViewSet(TenantScopedMixin, viewsets.ModelViewSet):
         warehouse.occupied_units = new_occupied
         warehouse.save(update_fields=["capacity", "occupied_units"])
         return Response(WarehouseSerializer(warehouse).data)
+
+    @action(detail=False, methods=["get"], url_path="utilization")
+    def utilization_analytics(self, request: Request) -> Response:
+        warehouses = self.get_queryset()
+        facilities = []
+        total_capacity = 0
+        total_occupied = 0
+        for wh in warehouses:
+            total_capacity += wh.capacity
+            total_occupied += wh.occupied_units
+            zone_stats = list(
+                wh.locations.values("zone")
+                .annotate(max_cap=Sum("max_capacity"), load=Sum("current_load"))
+                .order_by("zone")
+            )
+            facilities.append(
+                {
+                    "id": str(wh.id),
+                    "name": wh.name,
+                    "code": wh.code,
+                    "capacity": wh.capacity,
+                    "occupied_units": wh.occupied_units,
+                    "utilization_pct": wh.utilization_pct,
+                    "zones": zone_stats,
+                    "completed_picking_tasks": wh.picking_tasks.filter(
+                        status=PickingStatus.COMPLETED
+                    ).count(),
+                }
+            )
+        overall_pct = round((total_occupied / total_capacity) * 100, 2) if total_capacity else 0.0
+        return Response(
+            {
+                "summary": {
+                    "total_warehouses": len(facilities),
+                    "total_capacity": total_capacity,
+                    "total_occupied": total_occupied,
+                    "overall_utilization_pct": overall_pct,
+                },
+                "facilities": facilities,
+            }
+        )
 
 
 class StorageLocationViewSet(TenantScopedMixin, viewsets.ModelViewSet):
