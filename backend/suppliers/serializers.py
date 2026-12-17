@@ -1,8 +1,13 @@
 """Serializers for Supplier management APIs."""
 
+from pathlib import Path
+
 from rest_framework import serializers
 
-from suppliers.models import Supplier, SupplierStatus
+from suppliers.models import Supplier, SupplierContract, SupplierStatus
+
+ALLOWED_CONTRACT_EXTENSIONS = {".pdf", ".docx", ".txt", ".csv"}
+MAX_CONTRACT_BYTES = 10 * 1024 * 1024
 
 
 class SupplierSerializer(serializers.ModelSerializer):
@@ -62,3 +67,53 @@ class SupplierRegistrationSerializer(serializers.ModelSerializer):
     def create(self, validated_data: dict) -> Supplier:
         validated_data["status"] = SupplierStatus.PENDING
         return super().create(validated_data)
+
+
+class SupplierContractSerializer(serializers.ModelSerializer):
+    """Serializer for supplier agreements and uploaded contract documents."""
+
+    supplier_name = serializers.CharField(source="supplier.name", read_only=True)
+
+    class Meta:
+        model = SupplierContract
+        fields = (
+            "id",
+            "organization",
+            "supplier",
+            "supplier_name",
+            "contract_number",
+            "title",
+            "start_date",
+            "end_date",
+            "status",
+            "sla_on_time_target",
+            "document",
+            "notes",
+            "uploaded_by",
+            "created_at",
+        )
+        read_only_fields = ("id", "organization", "uploaded_by", "created_at")
+
+    def validate_document(self, value):
+        if value is None:
+            return value
+        ext = Path(value.name).suffix.lower()
+        if ext not in ALLOWED_CONTRACT_EXTENSIONS:
+            raise serializers.ValidationError(
+                f"Unsupported contract file extension '{ext}'. Allowed: {sorted(ALLOWED_CONTRACT_EXTENSIONS)}."
+            )
+        if value.size > MAX_CONTRACT_BYTES:
+            raise serializers.ValidationError("Contract file exceeds 10 MB limit.")
+        return value
+
+    def validate(self, attrs: dict) -> dict:
+        start = attrs.get("start_date", getattr(self.instance, "start_date", None))
+        end = attrs.get("end_date", getattr(self.instance, "end_date", None))
+        if start and end and end < start:
+            raise serializers.ValidationError({"end_date": "End date cannot precede start date."})
+        supplier = attrs.get("supplier")
+        request = self.context.get("request")
+        org = getattr(getattr(request, "user", None), "organization", None)
+        if supplier and org and supplier.organization_id != org.id:
+            raise serializers.ValidationError({"supplier": "Supplier does not belong to your organization."})
+        return attrs
