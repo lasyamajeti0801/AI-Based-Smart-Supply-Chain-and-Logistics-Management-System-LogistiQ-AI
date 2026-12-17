@@ -1,0 +1,18 @@
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+exclude = [
+    ".venv",
+    "node_modules",
+    "*/migrations/*",
+    "frontend",
+]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "W", "B", "UP"]
+ignore = ["E501"]
+
+[tool.pytest.ini_options]
+testpaths = ["backend", "ml", "scripts"]
+python_files = ["test_*.py", "*_test.py"]
+addopts = "-q"
