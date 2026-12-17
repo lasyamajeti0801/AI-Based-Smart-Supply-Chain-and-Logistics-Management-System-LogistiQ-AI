@@ -119,3 +119,48 @@ def test_fleet_registration_and_driver_assignment_api() -> None:
     client.force_authenticate(user=customer)
     assert client.get("/api/fleet/vehicles/").status_code == 403
 
+
+@pytest.mark.django_db
+def test_vehicle_maintenance_scheduling_and_status_sync() -> None:
+    org = Organization.objects.create(name="MaintCo")
+    admin = User.objects.create_user(
+        email="maint@maintco.com",
+        password="Password123!",
+        full_name="Maint Lead",
+        role=UserRole.ORG_ADMIN,
+        organization=org,
+    )
+    veh = Vehicle.objects.create(
+        organization=org,
+        registration_number="MNT-1",
+        make_model="Isuzu NPR",
+        odometer_km=68000.0,
+    )
+    client = APIClient()
+    client.force_authenticate(user=admin)
+
+    created = client.post(
+        "/api/fleet/maintenance/",
+        {
+            "vehicle": str(veh.id),
+            "maintenance_type": "PREVENTIVE",
+            "scheduled_date": "2026-05-01",
+            "cost": "350.00",
+            "odometer_at_service_km": 68000.0,
+        },
+        format="json",
+    )
+    assert created.status_code == 201
+    rec_id = created.data["id"]
+
+    assert len(client.get("/api/fleet/maintenance/upcoming/").data) == 1
+
+    assert client.post(f"/api/fleet/maintenance/{rec_id}/start/").status_code == 200
+    veh.refresh_from_db()
+    assert veh.status == VehicleStatus.MAINTENANCE
+
+    assert client.post(f"/api/fleet/maintenance/{rec_id}/complete/").status_code == 200
+    veh.refresh_from_db()
+    assert veh.status == VehicleStatus.AVAILABLE
+
+
