@@ -1,6 +1,7 @@
 """Warehouse and storage location ViewSets with capacity validation."""
 
 from accounts.permissions import HasRolePermission
+from django.utils import timezone
 from drf_spectacular.utils import extend_schema
 from organizations.mixins import TenantScopedMixin
 from rest_framework import permissions, status, viewsets
@@ -8,10 +9,11 @@ from rest_framework.decorators import action
 from rest_framework.request import Request
 from rest_framework.response import Response
 
-from warehouses.models import BinAllocation, StorageLocation, Warehouse
+from warehouses.models import BinAllocation, PickingStatus, PickingTask, StorageLocation, Warehouse
 from warehouses.serializers import (
     BinAllocationActionSerializer,
     BinAllocationSerializer,
+    PickingTaskSerializer,
     StorageLocationSerializer,
     WarehouseCapacitySerializer,
     WarehouseSerializer,
@@ -119,3 +121,71 @@ class BinAllocationViewSet(TenantScopedMixin, viewsets.ReadOnlyModelViewSet):
         except (WarehouseCapacityExceededError, ValueError) as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
         return Response(BinAllocationSerializer(alloc).data)
+
+
+class PickingTaskViewSet(TenantScopedMixin, viewsets.ModelViewSet):
+    """Warehouse picking and packing state-machine workflow API."""
+
+    queryset = PickingTask.objects.select_related("warehouse", "assigned_to").all()
+    serializer_class = PickingTaskSerializer
+    permission_classes = [permissions.IsAuthenticated, HasRolePermission]
+    filterset_fields = ["warehouse", "status", "assigned_to"]
+    search_fields = ["order_reference"]
+
+    @property
+    def required_capability(self) -> str:
+        if self.request.method in permissions.SAFE_METHODS:
+            return "warehouses:read"
+        return "warehouses:write"
+
+    @action(detail=True, methods=["post"], url_path="start-picking")
+    def start_picking(self, request: Request, pk=None) -> Response:
+        task = self.get_object()
+        if task.status != PickingStatus.PENDING:
+            return Response(
+                {"detail": f"Cannot start picking from status {task.status}."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        task.status = PickingStatus.PICKING
+        task.assigned_to = task.assigned_to or request.user
+        task.save(update_fields=["status", "assigned_to"])
+        return Response(PickingTaskSerializer(task).data)
+
+    @action(detail=True, methods=["post"], url_path="pack")
+    def pack(self, request: Request, pk=None) -> Response:
+        task = self.get_object()
+        if task.status != PickingStatus.PICKING:
+            return Response(
+                {"detail": f"Cannot pack task from status {task.status}."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        task.status = PickingStatus.PACKED
+        if "packing_notes" in request.data:
+            task.packing_notes = str(request.data["packing_notes"])
+        task.save(update_fields=["status", "packing_notes"])
+        return Response(PickingTaskSerializer(task).data)
+
+    @action(detail=True, methods=["post"], url_path="complete")
+    def complete(self, request: Request, pk=None) -> Response:
+        task = self.get_object()
+        if task.status != PickingStatus.PACKED:
+            return Response(
+                {"detail": f"Task must be PACKED before completion (current: {task.status})."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        task.status = PickingStatus.COMPLETED
+        task.completed_at = timezone.now()
+        task.save(update_fields=["status", "completed_at"])
+        return Response(PickingTaskSerializer(task).data)
+
+    @action(detail=True, methods=["post"], url_path="cancel")
+    def cancel(self, request: Request, pk=None) -> Response:
+        task = self.get_object()
+        if task.status == PickingStatus.COMPLETED:
+            return Response(
+                {"detail": "Completed tasks cannot be cancelled."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        task.status = PickingStatus.CANCELLED
+        task.save(update_fields=["status"])
+        return Response(PickingTaskSerializer(task).data)

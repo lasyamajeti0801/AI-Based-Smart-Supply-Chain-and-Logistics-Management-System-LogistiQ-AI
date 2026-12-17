@@ -148,3 +148,49 @@ def test_bin_and_shelf_allocation_updates_load_and_blocks_overflow() -> None:
     assert rel_ok.data["quantity"] == 20
     wh.refresh_from_db()
     assert wh.occupied_units == 20
+
+
+@pytest.mark.django_db
+def test_picking_and_packing_state_transitions() -> None:
+    org = Organization.objects.create(name="Pick Pack Org")
+    mgr = User.objects.create_user(
+        email="pick@pack.test",
+        password="Password123!",
+        full_name="Pick Manager",
+        role=UserRole.WAREHOUSE_MANAGER,
+        organization=org,
+    )
+    wh = Warehouse.objects.create(organization=org, name="Fulfillment Hub", code="FH-1")
+    client = APIClient()
+    client.force_authenticate(user=mgr)
+
+    create_resp = client.post(
+        "/api/warehouses/picking-tasks/",
+        {
+            "warehouse": str(wh.id),
+            "order_reference": "SO-9001",
+            "items": [{"sku": "SKU-1", "qty": 5}],
+        },
+        format="json",
+    )
+    assert create_resp.status_code == 201
+    task_id = create_resp.data["id"]
+    assert create_resp.data["status"] == "PENDING"
+
+    # Cannot complete before picking & packing
+    bad_complete = client.post(f"/api/warehouses/picking-tasks/{task_id}/complete/")
+    assert bad_complete.status_code == 400
+
+    assert client.post(f"/api/warehouses/picking-tasks/{task_id}/start-picking/").data["status"] == "PICKING"
+    pack_resp = client.post(
+        f"/api/warehouses/picking-tasks/{task_id}/pack/",
+        {"packing_notes": "Palletized & shrink-wrapped"},
+        format="json",
+    )
+    assert pack_resp.status_code == 200
+    assert pack_resp.data["status"] == "PACKED"
+
+    done_resp = client.post(f"/api/warehouses/picking-tasks/{task_id}/complete/")
+    assert done_resp.status_code == 200
+    assert done_resp.data["status"] == "COMPLETED"
+    assert done_resp.data["completed_at"] is not None
