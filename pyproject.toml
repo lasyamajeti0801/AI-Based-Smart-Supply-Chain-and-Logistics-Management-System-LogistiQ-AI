@@ -13,6 +13,8 @@ select = ["E", "F", "I", "W", "B", "UP"]
 ignore = ["E501"]
 
 [tool.pytest.ini_options]
+DJANGO_SETTINGS_MODULE = "config.settings.test"
+pythonpath = ["backend", "."]
 testpaths = ["backend", "ml", "scripts"]
 python_files = ["test_*.py", "*_test.py"]
 addopts = "-q"
