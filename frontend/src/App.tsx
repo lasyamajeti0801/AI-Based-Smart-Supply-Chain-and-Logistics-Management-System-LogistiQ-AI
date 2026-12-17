@@ -10,6 +10,7 @@ import { OrgAdminDashboardPage } from "./pages/dashboards/OrgAdminDashboardPage"
 import { SuperAdminDashboardPage } from "./pages/dashboards/SuperAdminDashboardPage";
 import { SupplierDashboardPage } from "./pages/dashboards/SupplierDashboardPage";
 import { WarehouseDashboardPage } from "./pages/dashboards/WarehouseDashboardPage";
+import { InventoryPage } from "./pages/InventoryPage";
 import { LandingPage } from "./pages/LandingPage";
 import { LoginPage } from "./pages/LoginPage";
 import { NotFoundPage } from "./pages/NotFoundPage";
@@ -35,6 +36,7 @@ export function AppRoutes() {
           <Route path="/dashboard/analyst" element={<AnalystDashboardPage />} />
           <Route path="/suppliers" element={<SuppliersPage />} />
           <Route path="/products" element={<ProductsPage />} />
+          <Route path="/inventory" element={<InventoryPage />} />
           <Route path="*" element={<NotFoundPage />} />
         </Routes>
       </AppShell>

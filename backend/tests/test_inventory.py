@@ -3,7 +3,15 @@
 import pytest
 from accounts.models import User, UserRole
 from django.db import IntegrityError, transaction
+from django.db.models import Sum
 from inventory.models import InventoryItem, MovementType, StockMovement
+from inventory.services import (
+    InsufficientStockError,
+    adjust_stock,
+    record_stock_in,
+    record_stock_out,
+    transfer_stock,
+)
 from organizations.models import Organization
 from products.models import Product
 from rest_framework.test import APIClient
@@ -219,3 +227,39 @@ def test_low_stock_alert_trigger_threshold_and_auto_resolve() -> None:
     )
     assert thresh.status_code == 200
     assert thresh.data["reorder_level"] == 15
+
+
+@pytest.mark.django_db
+def test_inventory_ledger_transaction_consistency_and_rollback() -> None:
+    org = Organization.objects.create(name="Ledger Consistency Org")
+    product = Product.objects.create(organization=org, sku="LEDGER-1", name="Servo Motor")
+
+    record_stock_in(organization=org, product=product, warehouse_code="WH1", quantity=100)
+    record_stock_out(organization=org, product=product, warehouse_code="WH1", quantity=25)
+    transfer_stock(
+        organization=org,
+        product=product,
+        source_warehouse="WH1",
+        target_warehouse="WH2",
+        quantity=30,
+    )
+    adjust_stock(organization=org, product=product, warehouse_code="WH2", new_quantity=35)
+
+    # Failed transfer must roll back cleanly without corrupting balances or ledger
+    with pytest.raises(InsufficientStockError):
+        transfer_stock(
+            organization=org,
+            product=product,
+            source_warehouse="WH1",
+            target_warehouse="WH2",
+            quantity=999,
+        )
+
+    for item in InventoryItem.objects.filter(organization=org, product=product):
+        ledger_sum = (
+            StockMovement.objects.filter(inventory_item=item).aggregate(total=Sum("quantity_delta"))[
+                "total"
+            ]
+            or 0
+        )
+        assert item.quantity == ledger_sum
