@@ -3,9 +3,11 @@
 from decimal import Decimal
 
 import pytest
+from accounts.models import User, UserRole
 from django.db import IntegrityError, transaction
 from organizations.models import Organization
 from products.models import Category, Product
+from rest_framework.test import APIClient
 
 
 @pytest.mark.django_db
@@ -44,3 +46,80 @@ def test_product_and_category_constraints() -> None:
     # Duplicate SKU within same organization rejected
     with pytest.raises(IntegrityError), transaction.atomic():
         Product.objects.create(organization=org_a, sku="SKU-1001", name="Duplicate SKU")
+
+
+@pytest.mark.django_db
+def test_product_catalog_crud_and_cross_tenant_protection() -> None:
+    org_a = Organization.objects.create(name="Catalog API A")
+    org_b = Organization.objects.create(name="Catalog API B")
+
+    inv_a = User.objects.create_user(
+        email="inv@cata.test",
+        password="Password123!",
+        full_name="Inv Manager A",
+        role=UserRole.INVENTORY_MANAGER,
+        organization=org_a,
+    )
+    customer_a = User.objects.create_user(
+        email="cust@cata.test",
+        password="Password123!",
+        full_name="Customer A",
+        role=UserRole.CUSTOMER,
+        organization=org_a,
+    )
+    inv_b = User.objects.create_user(
+        email="inv@catb.test",
+        password="Password123!",
+        full_name="Inv Manager B",
+        role=UserRole.INVENTORY_MANAGER,
+        organization=org_b,
+    )
+
+    client = APIClient()
+    client.force_authenticate(user=inv_a)
+
+    cat_resp = client.post(
+        "/api/products/categories/",
+        {"name": "Packaging", "code": "pkg"},
+        format="json",
+    )
+    assert cat_resp.status_code == 201
+    cat_id = cat_resp.data["id"]
+
+    prod_resp = client.post(
+        "/api/products/",
+        {
+            "category": cat_id,
+            "sku": "box-200",
+            "name": "Corrugated Shipping Box",
+            "unit_cost": "1.25",
+            "selling_price": "2.50",
+            "reorder_level": 50,
+        },
+        format="json",
+    )
+    assert prod_resp.status_code == 201, prod_resp.data
+    assert prod_resp.data["sku"] == "BOX-200"
+    prod_id = prod_resp.data["id"]
+
+    # Customer has products:read but NOT products:write
+    client.force_authenticate(user=customer_a)
+    assert client.get("/api/products/").status_code == 200
+    assert (
+        client.post(
+            "/api/products/",
+            {"sku": "BOX-999", "name": "Blocked"},
+            format="json",
+        ).status_code
+        == 403
+    )
+
+    # Tenant B cannot read or reference Tenant A category/product
+    client.force_authenticate(user=inv_b)
+    assert client.get(f"/api/products/{prod_id}/").status_code == 404
+    cross_cat = client.post(
+        "/api/products/",
+        {"category": cat_id, "sku": "CROSS-1", "name": "Cross Tenant"},
+        format="json",
+    )
+    assert cross_cat.status_code == 400
