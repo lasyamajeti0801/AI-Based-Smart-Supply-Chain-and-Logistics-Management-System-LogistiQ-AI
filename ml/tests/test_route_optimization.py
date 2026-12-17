@@ -8,6 +8,7 @@ from ml.route_optimization.geo import (
     build_travel_time_matrix,
     haversine_km,
 )
+from ml.route_optimization.shortest_path import solve_shortest_path_routes
 
 
 def sample_waypoints() -> list[Waypoint]:
@@ -39,3 +40,17 @@ def test_haversine_and_matrices() -> None:
 
     time_mat = build_travel_time_matrix(dist_mat, avg_speed_kmh=50.0)
     assert time_mat[0][1] > 0
+
+
+def test_shortest_path_baseline_respects_capacity() -> None:
+    wps = sample_waypoints()  # total demand = 15+20+10+18 = 63
+    sol_single = solve_shortest_path_routes(wps, num_vehicles=1, vehicle_capacity=100)
+    assert sol_single.unassigned_stops == []
+    assert len(sol_single.routes) == 1
+    assert sol_single.total_distance_km > 0
+
+    sol_split = solve_shortest_path_routes(wps, num_vehicles=2, vehicle_capacity=40)
+    assert sol_split.unassigned_stops == []
+    assert len(sol_split.routes) == 2
+    assert all(r.total_load <= 40 for r in sol_split.routes)
+
