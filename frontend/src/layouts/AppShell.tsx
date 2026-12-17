@@ -1,7 +1,9 @@
 import { useState, type ReactNode } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Link, useLocation } from "react-router-dom";
 import { Bell, Building2, LayoutDashboard, LogOut, Menu, Moon, Search, Sun } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
+import { apiClient } from "../services/api";
 import { ROLE_NAV_ITEMS } from "../utils/roleNavigation";
 
 interface AppShellProps {
@@ -14,6 +16,17 @@ export function AppShell({ children }: AppShellProps) {
   const [searchQuery, setSearchQuery] = useState("");
   const location = useLocation();
   const { user, logout } = useAuth();
+
+  const unreadQuery = useQuery({
+    queryKey: ["notifications-unread-count"],
+    enabled: Boolean(user),
+    queryFn: async () => {
+      const res = await apiClient.get<{ unread_count: number }>("/notifications/unread-count/");
+      return res.data.unread_count;
+    },
+    retry: false,
+  });
+  const unreadCount = unreadQuery.data ?? 0;
 
   const toggleTheme = () => {
     const next = !darkMode;
@@ -85,9 +98,14 @@ export function AppShell({ children }: AppShellProps) {
             <Link
               to="/notifications"
               aria-label="Notifications"
-              className="rounded-lg border border-slate-200 p-2 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+              className="relative rounded-lg border border-slate-200 p-2 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
             >
               <Bell className="h-4 w-4" />
+              {unreadCount > 0 && (
+                <span className="absolute -top-1.5 -right-1.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-bold text-white">
+                  {unreadCount}
+                </span>
+              )}
             </Link>
             <button
               type="button"

@@ -102,6 +102,11 @@ export const ROLE_NAV_ITEMS: NavItem[] = [
     label: "Shipment Tracking",
     roles: ["SUPER_ADMIN", "ORG_ADMIN", "WAREHOUSE_MANAGER", "DELIVERY_AGENT", "CUSTOMER", "ANALYST"],
   },
+  {
+    to: "/notifications",
+    label: "Notifications",
+    roles: "ALL",
+  },
   { to: "/dashboard/customer", label: "My Orders", roles: ["SUPER_ADMIN", "ORG_ADMIN", "CUSTOMER"] },
   { to: "/dashboard/analyst", label: "Analytics", roles: ["SUPER_ADMIN", "ORG_ADMIN", "ANALYST"] },
 ];
