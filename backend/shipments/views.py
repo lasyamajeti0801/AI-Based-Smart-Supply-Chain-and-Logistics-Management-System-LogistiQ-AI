@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from accounts.permissions import HasRolePermission
+from asgiref.sync import async_to_sync
+from channels.layers import get_channel_layer
 from django.db import transaction
 from django.utils import timezone
 from organizations.mixins import TenantScopedMixin
@@ -72,6 +74,25 @@ class ShipmentViewSet(TenantScopedMixin, viewsets.ModelViewSet):
             shipment.remaining_distance_km = 0.0
 
         shipment.save()
+
+        channel_layer = get_channel_layer()
+        if channel_layer is not None:
+            async_to_sync(channel_layer.group_send)(
+                f"shipment_{shipment.tracking_number}",
+                {
+                    "type": "shipment.update",
+                    "payload": {
+                        "tracking_number": shipment.tracking_number,
+                        "status": shipment.status,
+                        "current_lat": shipment.current_lat,
+                        "current_lng": shipment.current_lng,
+                        "remaining_distance_km": shipment.remaining_distance_km,
+                        "location_name": event.location_name,
+                        "event_type": event.event_type,
+                    },
+                },
+            )
+
         return Response(
             {
                 "event": ShipmentEventSerializer(event).data,

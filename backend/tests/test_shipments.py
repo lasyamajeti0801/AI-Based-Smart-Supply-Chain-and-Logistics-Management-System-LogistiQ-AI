@@ -1,13 +1,18 @@
 """Tests for shipment tracking models, APIs, WebSocket updates, and ETA prediction."""
 
+import asyncio
 from datetime import timedelta
 
 import pytest
 from accounts.models import User, UserRole
+from channels.layers import get_channel_layer
+from channels.testing import WebsocketCommunicator
+from config.asgi import application
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 from organizations.models import Organization
 from rest_framework.test import APIClient
+from rest_framework_simplejwt.tokens import AccessToken
 from shipments.models import Shipment, ShipmentEvent, ShipmentStatus
 
 
@@ -99,4 +104,69 @@ def test_shipment_event_management_api() -> None:
     lookup = client.get(f"/api/shipments/track/{trk}/")
     assert lookup.status_code == 200
     assert len(lookup.data["events"]) == 1
+
+
+@pytest.mark.django_db(transaction=True)
+def test_websocket_shipment_tracking_stream() -> None:
+    org = Organization.objects.create(name="LiveSocketOrg")
+    other_org = Organization.objects.create(name="OtherSocketOrg")
+    user = User.objects.create_user(
+        email="ws@live.com",
+        password="Password123!",
+        full_name="Live Ops",
+        role=UserRole.ORG_ADMIN,
+        organization=org,
+    )
+    intruder = User.objects.create_user(
+        email="intruder@other.com",
+        password="Password123!",
+        full_name="Intruder",
+        role=UserRole.ORG_ADMIN,
+        organization=other_org,
+    )
+    Shipment.objects.create(
+        organization=org,
+        tracking_number="TRK-WS-99",
+        origin_name="Hub A",
+        destination_name="Hub B",
+        scheduled_eta=timezone.now() + timedelta(hours=3),
+    )
+
+    token_ok = str(AccessToken.for_user(user))
+    token_bad = str(AccessToken.for_user(intruder))
+
+    async def _run_ws_checks() -> None:
+        # Cross-org rejected
+        bad_comm = WebsocketCommunicator(
+            application, f"/ws/shipments/TRK-WS-99/?token={token_bad}"
+        )
+        connected_bad, _ = await bad_comm.connect()
+        assert connected_bad is False
+
+        # Authorized tenant connects & receives broadcast
+        comm = WebsocketCommunicator(
+            application, f"/ws/shipments/TRK-WS-99/?token={token_ok}"
+        )
+        connected, _ = await comm.connect()
+        assert connected is True
+
+        channel_layer = get_channel_layer()
+        await channel_layer.group_send(
+            "shipment_TRK-WS-99",
+            {
+                "type": "shipment.update",
+                "payload": {
+                    "tracking_number": "TRK-WS-99",
+                    "status": ShipmentStatus.IN_TRANSIT,
+                    "location_name": "Checkpoint 1",
+                },
+            },
+        )
+        msg = await comm.receive_json_from()
+        assert msg["tracking_number"] == "TRK-WS-99"
+        assert msg["status"] == ShipmentStatus.IN_TRANSIT
+        await comm.disconnect()
+
+    asyncio.run(_run_ws_checks())
+
 
