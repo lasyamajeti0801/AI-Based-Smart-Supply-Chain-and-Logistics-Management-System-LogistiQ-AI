@@ -9,6 +9,7 @@ from datetime import timedelta
 import pandas as pd
 from accounts.permissions import HasRolePermission
 from django.db.models import Sum
+from django.http import HttpResponse
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema
 from inventory.models import InventoryItem, MovementType, StockMovement
@@ -22,6 +23,11 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from analytics.models import ForecastRun, MLDataset
+from analytics.reports import (
+    generate_csv_report,
+    generate_excel_report,
+    generate_pdf_report,
+)
 from analytics.serializers import (
     ForecastRequestSerializer,
     ForecastRunSerializer,
@@ -324,3 +330,42 @@ class FinancialAnalyticsView(APIView):
         if org is None:
             return Response({"detail": "Organization required."}, status=status.HTTP_400_BAD_REQUEST)
         return Response(compute_financial_analytics(org))
+
+
+class ExportReportView(APIView):
+    """Download multi-domain KPI & financial executive report in PDF, XLSX, or CSV."""
+
+    permission_classes = [permissions.IsAuthenticated, TenantHeaderPermission, HasRolePermission]
+
+    @property
+    def required_capability(self) -> str:
+        return "analytics:read"
+
+    def get(self, request: Request) -> HttpResponse | Response:
+        org = request.user.organization
+        if org is None:
+            return Response({"detail": "Organization required."}, status=status.HTTP_400_BAD_REQUEST)
+
+        file_format = str(request.query_params.get("file_format", "csv")).lower()
+        if file_format == "pdf":
+            payload = generate_pdf_report(org)
+            resp = HttpResponse(payload, content_type="application/pdf")
+            resp["Content-Disposition"] = 'attachment; filename="logistiq_executive_report.pdf"'
+            return resp
+        if file_format in {"xlsx", "excel"}:
+            payload = generate_excel_report(org)
+            resp = HttpResponse(
+                payload,
+                content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            )
+            resp["Content-Disposition"] = 'attachment; filename="logistiq_executive_report.xlsx"'
+            return resp
+        if file_format == "csv":
+            payload = generate_csv_report(org)
+            resp = HttpResponse(payload, content_type="text/csv")
+            resp["Content-Disposition"] = 'attachment; filename="logistiq_executive_report.csv"'
+            return resp
+        return Response(
+            {"detail": "Unsupported file_format. Choose 'pdf', 'xlsx', or 'csv'."},
+            status=status.HTTP_400_BAD_REQUEST,
+        )

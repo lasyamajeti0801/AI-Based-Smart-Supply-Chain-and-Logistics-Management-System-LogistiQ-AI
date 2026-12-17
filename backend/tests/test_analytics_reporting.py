@@ -101,3 +101,17 @@ def test_centralized_business_analytics_overview_api() -> None:
     assert fin.data["net_operating_margin"] == 2900.0
     assert len(fin.data["monthly_trend"]) == 1
 
+    # PDF, Excel, CSV exports
+    pdf_resp = client.get("/api/analytics/export-report/?file_format=pdf")
+    assert pdf_resp.status_code == 200
+    assert pdf_resp.content.startswith(b"%PDF")
+
+    xlsx_resp = client.get("/api/analytics/export-report/?file_format=xlsx")
+    assert xlsx_resp.status_code == 200
+    assert xlsx_resp.content[:2] == b"PK"
+
+    csv_resp = client.get("/api/analytics/export-report/?file_format=csv")
+    assert csv_resp.status_code == 200
+    assert "Gross Revenue" in csv_resp.content.decode()
+
+
