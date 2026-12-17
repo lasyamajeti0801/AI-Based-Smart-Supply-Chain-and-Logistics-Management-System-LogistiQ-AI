@@ -1,13 +1,22 @@
 """Tests for notification models, feed APIs, read-state, email dispatch, and Celery jobs."""
 
+from datetime import timedelta
+
 import pytest
 from accounts.models import User, UserRole
+from django.utils import timezone
 from inventory.models import InventoryItem
 from notifications.models import NotificationCategory, NotificationSeverity
-from notifications.tasks import scan_low_stock_alerts_task, send_async_notification_task
+from notifications.services import dispatch_notification
+from notifications.tasks import (
+    scan_delayed_shipments_task,
+    scan_low_stock_alerts_task,
+    send_async_notification_task,
+)
 from organizations.models import Organization
 from products.models import Product
 from rest_framework.test import APIClient
+from shipments.models import Shipment
 
 
 @pytest.mark.django_db
@@ -133,5 +142,64 @@ def test_celery_background_tasks_and_low_stock_scanner(mailoutbox) -> None:
         message="Celery eager verification passed.",
     ).get()
     assert async_res["status"] == "sent"
+
+
+@pytest.mark.django_db
+def test_notification_deduplication_isolation_and_delay_scanner(mailoutbox) -> None:
+    org_a = Organization.objects.create(name="RelOrgA")
+    org_b = Organization.objects.create(name="RelOrgB")
+    admin_a = User.objects.create_user(
+        email="ops@rega.com",
+        password="Password123!",
+        full_name="Ops A",
+        role=UserRole.ORG_ADMIN,
+        organization=org_a,
+    )
+    admin_b = User.objects.create_user(
+        email="ops@regb.com",
+        password="Password123!",
+        full_name="Ops B",
+        role=UserRole.ORG_ADMIN,
+        organization=org_b,
+    )
+
+    first = dispatch_notification(
+        recipient=admin_a,
+        title="Repeated Alert",
+        message="Body 1",
+        category=NotificationCategory.MAINTENANCE,
+        dedupe_window_minutes=60,
+    )
+    dup = dispatch_notification(
+        recipient=admin_a,
+        title="Repeated Alert",
+        message="Body 1",
+        category=NotificationCategory.MAINTENANCE,
+        dedupe_window_minutes=60,
+    )
+    assert first is not None
+    assert dup is None
+
+    # Tenant isolation: admin_b cannot view admin_a notifications
+    client = APIClient()
+    client.force_authenticate(user=admin_b)
+    assert client.get("/api/notifications/").data["count"] == 0
+    assert client.get(f"/api/notifications/{first.id}/").status_code == 404
+
+    # Delayed shipment scanner creates critical alert for org_a
+    Shipment.objects.create(
+        organization=org_a,
+        tracking_number="TRK-DEL-99",
+        origin_name="Hub 1",
+        destination_name="Hub 2",
+        total_distance_km=200.0,
+        remaining_distance_km=180.0,
+        average_speed_kmh=45.0,
+        scheduled_eta=timezone.now() + timedelta(hours=1),
+    )
+    res = scan_delayed_shipments_task.delay().get()
+    assert res["delay_alerts_dispatched"] == 1
+    assert any("TRK-DEL-99" in m.subject for m in mailoutbox)
+
 
 
