@@ -4,6 +4,7 @@ from decimal import Decimal
 
 import pytest
 from accounts.models import User, UserRole
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import IntegrityError, transaction
 from organizations.models import Organization
 from products.barcodes import generate_ean13_barcode, validate_ean13
@@ -171,3 +172,48 @@ def test_sku_barcode_generation_lookup_and_svg() -> None:
     svg_resp = client.get(f"/api/products/{prod_id}/barcode-svg/")
     assert svg_resp.status_code == 200
     assert b"<svg" in svg_resp.content
+
+
+@pytest.mark.django_db
+def test_product_csv_and_excel_import_export_validation() -> None:
+    org = Organization.objects.create(name="Import Export Org")
+    inv = User.objects.create_user(
+        email="imp@org.test",
+        password="Password123!",
+        full_name="Import Manager",
+        role=UserRole.INVENTORY_MANAGER,
+        organization=org,
+    )
+    client = APIClient()
+    client.force_authenticate(user=inv)
+
+    csv_content = (
+        b"sku,name,barcode,unit_cost,selling_price,reorder_level\n"
+        b"IMP-001,Pallet Wrap,8901111111111,5.50,11.00,30\n"
+        b"IMP-002,Steel Bolts,8902222222222,2.00,4.50,100\n"
+    )
+    csv_file = SimpleUploadedFile("catalog.csv", csv_content, content_type="text/csv")
+    imp_resp = client.post("/api/products/import/", {"file": csv_file}, format="multipart")
+    assert imp_resp.status_code == 200
+    assert imp_resp.data["created"] == 2
+    assert imp_resp.data["errors"] == []
+
+    # Invalid negative cost rejected atomically without partial writes
+    bad_csv = (
+        b"sku,name,unit_cost\n"
+        b"IMP-003,Bad Item,-5.00\n"
+    )
+    bad_file = SimpleUploadedFile("bad.csv", bad_csv, content_type="text/csv")
+    bad_resp = client.post("/api/products/import/", {"file": bad_file}, format="multipart")
+    assert bad_resp.status_code == 400
+    assert len(bad_resp.data["errors"]) == 1
+    assert not Product.objects.filter(organization=org, sku="IMP-003").exists()
+
+    # Export CSV and XLSX
+    exp_csv = client.get("/api/products/export/?file_format=csv")
+    assert exp_csv.status_code == 200
+    assert b"IMP-001" in exp_csv.content
+
+    exp_xlsx = client.get("/api/products/export/?file_format=xlsx")
+    assert exp_xlsx.status_code == 200
+    assert exp_xlsx.content[:2] == b"PK"
