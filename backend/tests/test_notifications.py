@@ -48,3 +48,48 @@ def test_notification_crud_read_and_preferences_api() -> None:
     )
     assert pref_upd.status_code == 200
     assert pref_upd.data["email_enabled"] is False
+
+
+@pytest.mark.django_db
+def test_configurable_email_notification_dispatch(mailoutbox) -> None:
+    org = Organization.objects.create(name="EmailOrg")
+    user = User.objects.create_user(
+        email="lead@emailorg.com",
+        password="Password123!",
+        full_name="Lead",
+        role=UserRole.ORG_ADMIN,
+        organization=org,
+    )
+    client = APIClient()
+    client.force_authenticate(user=user)
+
+    resp = client.post(
+        "/api/notifications/dispatch/",
+        {
+            "title": "Critical Stockout",
+            "message": "SKU-X is at 0 units.",
+            "category": NotificationCategory.LOW_STOCK,
+            "severity": NotificationSeverity.CRITICAL,
+        },
+        format="json",
+    )
+    assert resp.status_code == 201
+    assert resp.data["notification"]["email_sent"] is True
+    assert len(mailoutbox) == 1
+    assert "Critical Stockout" in mailoutbox[0].subject
+
+    # Opt out of low_stock_alerts -> next dispatch suppressed cleanly
+    client.put("/api/notifications/preferences/", {"low_stock_alerts": False}, format="json")
+    suppressed = client.post(
+        "/api/notifications/dispatch/",
+        {
+            "title": "Suppressed Alert",
+            "message": "Should be muted.",
+            "category": NotificationCategory.LOW_STOCK,
+        },
+        format="json",
+    )
+    assert suppressed.status_code == 200
+    assert suppressed.data["dispatched"] is False
+    assert len(mailoutbox) == 1
+
