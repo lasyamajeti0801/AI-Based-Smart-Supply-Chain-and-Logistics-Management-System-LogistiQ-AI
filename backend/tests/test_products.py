@@ -6,6 +6,7 @@ import pytest
 from accounts.models import User, UserRole
 from django.db import IntegrityError, transaction
 from organizations.models import Organization
+from products.barcodes import generate_ean13_barcode, validate_ean13
 from products.models import Category, Product
 from rest_framework.test import APIClient
 
@@ -123,3 +124,50 @@ def test_product_catalog_crud_and_cross_tenant_protection() -> None:
         format="json",
     )
     assert cross_cat.status_code == 400
+
+
+@pytest.mark.django_db
+def test_sku_barcode_generation_lookup_and_svg() -> None:
+    ean = generate_ean13_barcode()
+    assert validate_ean13(ean)
+    assert not validate_ean13("1234567890129" if ean != "1234567890129" else "1234567890128")
+
+    org = Organization.objects.create(name="Barcode Org")
+    inv = User.objects.create_user(
+        email="inv@barcode.test",
+        password="Password123!",
+        full_name="Barcode Manager",
+        role=UserRole.INVENTORY_MANAGER,
+        organization=org,
+    )
+    client = APIClient()
+    client.force_authenticate(user=inv)
+
+    gen_resp = client.post(
+        "/api/products/generate-sku/",
+        {"category_code": "ELEC", "name": "Router"},
+        format="json",
+    )
+    assert gen_resp.status_code == 200
+    assert gen_resp.data["sku"].startswith("ELEC-ROUT-")
+    assert validate_ean13(gen_resp.data["barcode"])
+
+    prod_resp = client.post(
+        "/api/products/",
+        {
+            "sku": gen_resp.data["sku"],
+            "barcode": gen_resp.data["barcode"],
+            "name": "Industrial Router",
+        },
+        format="json",
+    )
+    assert prod_resp.status_code == 201
+    prod_id = prod_resp.data["id"]
+
+    lookup_resp = client.get(f"/api/products/lookup-barcode/?barcode={gen_resp.data['barcode']}")
+    assert lookup_resp.status_code == 200
+    assert lookup_resp.data["id"] == prod_id
+
+    svg_resp = client.get(f"/api/products/{prod_id}/barcode-svg/")
+    assert svg_resp.status_code == 200
+    assert b"<svg" in svg_resp.content
