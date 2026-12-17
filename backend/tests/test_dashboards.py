@@ -70,3 +70,44 @@ def test_org_admin_dashboard_isolated_to_organization() -> None:
     assert resp.data["kpis"]["total_members"] == 2
     member_emails = {m["email"] for m in resp.data["members"]}
     assert "member@beta.test" not in member_emails
+
+
+@pytest.mark.django_db
+def test_warehouse_and_inventory_dashboards_enforce_capabilities() -> None:
+    org = Organization.objects.create(name="Ops Org")
+    wh_mgr = User.objects.create_user(
+        email="wh@ops.test",
+        password="Password123!",
+        full_name="Warehouse Manager",
+        role=UserRole.WAREHOUSE_MANAGER,
+        organization=org,
+    )
+    inv_mgr = User.objects.create_user(
+        email="inv@ops.test",
+        password="Password123!",
+        full_name="Inventory Manager",
+        role=UserRole.INVENTORY_MANAGER,
+        organization=org,
+    )
+    customer = User.objects.create_user(
+        email="cust@ops.test",
+        password="Password123!",
+        full_name="Customer",
+        role=UserRole.CUSTOMER,
+        organization=org,
+    )
+
+    client = APIClient()
+    client.force_authenticate(user=customer)
+    assert client.get("/api/dashboards/warehouse-manager/").status_code == 403
+    assert client.get("/api/dashboards/inventory-manager/").status_code == 403
+
+    client.force_authenticate(user=wh_mgr)
+    wh_resp = client.get("/api/dashboards/warehouse-manager/")
+    assert wh_resp.status_code == 200
+    assert wh_resp.data["organization_name"] == "Ops Org"
+
+    client.force_authenticate(user=inv_mgr)
+    inv_resp = client.get("/api/dashboards/inventory-manager/")
+    assert inv_resp.status_code == 200
+    assert inv_resp.data["kpis"]["default_reorder_threshold"] == 25
