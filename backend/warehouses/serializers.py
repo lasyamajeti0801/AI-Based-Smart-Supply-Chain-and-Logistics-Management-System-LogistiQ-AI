@@ -1,0 +1,71 @@
+"""Serializers for warehouses, storage locations, and capacity management."""
+
+from rest_framework import serializers
+
+from warehouses.models import StorageLocation, Warehouse
+
+
+class WarehouseSerializer(serializers.ModelSerializer):
+    utilization_pct = serializers.FloatField(read_only=True)
+    available_capacity = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Warehouse
+        fields = (
+            "id",
+            "organization",
+            "name",
+            "code",
+            "address",
+            "city",
+            "country",
+            "latitude",
+            "longitude",
+            "capacity",
+            "occupied_units",
+            "available_capacity",
+            "utilization_pct",
+            "is_active",
+            "created_at",
+        )
+        read_only_fields = ("id", "organization", "occupied_units", "created_at")
+
+    def get_available_capacity(self, obj: Warehouse) -> int:
+        return max(obj.capacity - obj.occupied_units, 0)
+
+    def validate_code(self, value: str) -> str:
+        return value.strip().upper()
+
+
+class WarehouseCapacitySerializer(serializers.Serializer):
+    capacity = serializers.IntegerField(min_value=1, required=False)
+    occupied_units = serializers.IntegerField(min_value=0, required=False)
+
+
+class StorageLocationSerializer(serializers.ModelSerializer):
+    warehouse_code = serializers.CharField(source="warehouse.code", read_only=True)
+
+    class Meta:
+        model = StorageLocation
+        fields = (
+            "id",
+            "organization",
+            "warehouse",
+            "warehouse_code",
+            "zone",
+            "aisle",
+            "rack",
+            "shelf",
+            "bin_code",
+            "max_capacity",
+            "current_load",
+            "is_active",
+        )
+        read_only_fields = ("id", "organization", "current_load")
+
+    def validate_warehouse(self, value: Warehouse) -> Warehouse:
+        request = self.context.get("request")
+        org = getattr(getattr(request, "user", None), "organization", None)
+        if org and value.organization_id != org.id:
+            raise serializers.ValidationError("Warehouse belongs to another organization.")
+        return value
