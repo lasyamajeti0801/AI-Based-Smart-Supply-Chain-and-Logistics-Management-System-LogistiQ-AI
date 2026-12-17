@@ -100,3 +100,66 @@ def test_stock_in_and_stock_out_operations() -> None:
     movements = client.get("/api/inventory/movements/")
     assert movements.status_code == 200
     assert movements.data["count"] == 2
+
+
+@pytest.mark.django_db
+def test_inventory_transfer_and_adjustment_workflows() -> None:
+    org = Organization.objects.create(name="Transfer Org")
+    mgr = User.objects.create_user(
+        email="xfer@stock.test",
+        password="Password123!",
+        full_name="Transfer Manager",
+        role=UserRole.WAREHOUSE_MANAGER,
+        organization=org,
+    )
+    product = Product.objects.create(organization=org, sku="XFER-1", name="Sensor Module")
+    client = APIClient()
+    client.force_authenticate(user=mgr)
+
+    client.post(
+        "/api/inventory/stock-in/",
+        {"product_id": str(product.id), "warehouse_code": "WH-A", "quantity": 100},
+        format="json",
+    )
+
+    xfer_resp = client.post(
+        "/api/inventory/transfer/",
+        {
+            "product_id": str(product.id),
+            "source_warehouse": "WH-A",
+            "target_warehouse": "WH-B",
+            "quantity": 40,
+            "reference_code": "TRF-01",
+        },
+        format="json",
+    )
+    assert xfer_resp.status_code == 200
+    assert xfer_resp.data["source"]["quantity"] == 60
+    assert xfer_resp.data["target"]["quantity"] == 40
+
+    # Same warehouse transfer rejected
+    bad_xfer = client.post(
+        "/api/inventory/transfer/",
+        {
+            "product_id": str(product.id),
+            "source_warehouse": "WH-A",
+            "target_warehouse": "WH-A",
+            "quantity": 10,
+        },
+        format="json",
+    )
+    assert bad_xfer.status_code == 400
+
+    adj_resp = client.post(
+        "/api/inventory/adjust/",
+        {
+            "product_id": str(product.id),
+            "warehouse_code": "WH-B",
+            "new_quantity": 38,
+            "notes": "Cycle count variance (-2)",
+        },
+        format="json",
+    )
+    assert adj_resp.status_code == 200
+    assert adj_resp.data["inventory_item"]["quantity"] == 38
+    assert adj_resp.data["movement"]["quantity_delta"] == -2

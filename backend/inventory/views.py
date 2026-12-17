@@ -11,10 +11,18 @@ from rest_framework.response import Response
 from inventory.models import InventoryItem, StockMovement
 from inventory.serializers import (
     InventoryItemSerializer,
+    StockAdjustmentSerializer,
     StockMovementSerializer,
     StockOperationSerializer,
+    StockTransferSerializer,
 )
-from inventory.services import InsufficientStockError, record_stock_in, record_stock_out
+from inventory.services import (
+    InsufficientStockError,
+    adjust_stock,
+    record_stock_in,
+    record_stock_out,
+    transfer_stock,
+)
 
 
 class InventoryViewSet(TenantScopedMixin, viewsets.ModelViewSet):
@@ -70,6 +78,55 @@ class InventoryViewSet(TenantScopedMixin, viewsets.ModelViewSet):
                 notes=serializer.validated_data["notes"],
             )
         except InsufficientStockError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(
+            {
+                "inventory_item": InventoryItemSerializer(item).data,
+                "movement": StockMovementSerializer(movement).data,
+            }
+        )
+
+    @action(detail=False, methods=["post"], url_path="transfer")
+    @extend_schema(request=StockTransferSerializer, responses={200: dict})
+    def transfer(self, request: Request) -> Response:
+        serializer = StockTransferSerializer(data=request.data, context={"request": request})
+        serializer.is_valid(raise_exception=True)
+        try:
+            src_item, dst_item = transfer_stock(
+                organization=request.user.organization,
+                product=serializer.context["product_obj"],
+                source_warehouse=serializer.validated_data["source_warehouse"],
+                target_warehouse=serializer.validated_data["target_warehouse"],
+                quantity=serializer.validated_data["quantity"],
+                performed_by=request.user,
+                reference_code=serializer.validated_data["reference_code"],
+                notes=serializer.validated_data["notes"],
+            )
+        except (InsufficientStockError, ValueError) as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(
+            {
+                "source": InventoryItemSerializer(src_item).data,
+                "target": InventoryItemSerializer(dst_item).data,
+            }
+        )
+
+    @action(detail=False, methods=["post"], url_path="adjust")
+    @extend_schema(request=StockAdjustmentSerializer, responses={200: dict})
+    def adjust(self, request: Request) -> Response:
+        serializer = StockAdjustmentSerializer(data=request.data, context={"request": request})
+        serializer.is_valid(raise_exception=True)
+        try:
+            item, movement = adjust_stock(
+                organization=request.user.organization,
+                product=serializer.context["product_obj"],
+                warehouse_code=serializer.validated_data["warehouse_code"],
+                new_quantity=serializer.validated_data["new_quantity"],
+                performed_by=request.user,
+                reference_code=serializer.validated_data["reference_code"],
+                notes=serializer.validated_data["notes"],
+            )
+        except (InsufficientStockError, ValueError) as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
         return Response(
             {
