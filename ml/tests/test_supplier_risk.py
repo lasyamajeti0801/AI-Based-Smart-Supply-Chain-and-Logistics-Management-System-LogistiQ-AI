@@ -4,6 +4,7 @@ import pytest
 
 from ml.supplier_risk.anomaly import SupplierTransactionInput, detect_supplier_anomalies
 from ml.supplier_risk.classifier import classify_supplier_risk
+from ml.supplier_risk.explain import explain_supplier_risk
 from ml.supplier_risk.features import (
     RISK_FEATURE_COLUMNS,
     SupplierPerformanceInput,
@@ -72,5 +73,18 @@ def test_isolation_forest_flags_anomalous_supplier_invoice() -> None:
     results = detect_supplier_anomalies(txs)
     flagged = [r for r in results if r.is_anomaly]
     assert any(r.transaction_id == "PO-SPIKE" and r.severity == "HIGH" for r in flagged)
+
+
+def test_shap_explains_supplier_risk_drivers() -> None:
+    report = classify_supplier_risk(sample_suppliers())
+    explanations = explain_supplier_risk(report)
+    assert len(explanations) == 2
+    risky_exp = explanations[1]
+    assert risky_exp.supplier_id == "sup-risky"
+    assert len(risky_exp.attributions) == len(RISK_FEATURE_COLUMNS)
+    # Drivers are ordered by absolute magnitude and include explicit direction
+    assert abs(risky_exp.attributions[0].shap_impact) >= abs(risky_exp.attributions[-1].shap_impact)
+    assert risky_exp.attributions[0].direction in {"INCREASES_RISK", "REDUCES_RISK"}
+
 
 
