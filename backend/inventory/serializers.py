@@ -73,3 +73,38 @@ class StockOperationSerializer(serializers.Serializer):
             raise serializers.ValidationError("Product not found in your organization.")
         self.context["product_obj"] = product
         return value
+
+
+class StockTransferSerializer(serializers.Serializer):
+    product_id = serializers.UUIDField()
+    source_warehouse = serializers.CharField(max_length=40)
+    target_warehouse = serializers.CharField(max_length=40)
+    quantity = serializers.IntegerField(min_value=1)
+    reference_code = serializers.CharField(max_length=64, required=False, allow_blank=True, default="")
+    notes = serializers.CharField(required=False, allow_blank=True, default="")
+
+    def validate_product_id(self, value):
+        request = self.context.get("request")
+        org = getattr(getattr(request, "user", None), "organization", None)
+        product = Product.objects.filter(id=value, organization=org).first()
+        if product is None:
+            raise serializers.ValidationError("Product not found in your organization.")
+        self.context["product_obj"] = product
+        return value
+
+
+class StockAdjustmentSerializer(serializers.Serializer):
+    product_id = serializers.UUIDField()
+    warehouse_code = serializers.CharField(max_length=40, default="MAIN")
+    new_quantity = serializers.IntegerField(min_value=0)
+    reference_code = serializers.CharField(max_length=64, required=False, allow_blank=True, default="")
+    notes = serializers.CharField(required=False, allow_blank=True, default="")
+
+    def validate_product_id(self, value):
+        request = self.context.get("request")
+        org = getattr(getattr(request, "user", None), "organization", None)
+        product = Product.objects.filter(id=value, organization=org).first()
+        if product is None:
+            raise serializers.ValidationError("Product not found in your organization.")
+        self.context["product_obj"] = product
+        return value
