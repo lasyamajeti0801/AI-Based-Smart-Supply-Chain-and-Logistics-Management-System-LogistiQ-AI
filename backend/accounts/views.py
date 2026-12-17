@@ -1,13 +1,16 @@
 """Authentication API views for registration, login, and profile retrieval."""
 
 from drf_spectacular.utils import extend_schema
-from rest_framework import permissions, serializers, status
+from organizations.mixins import TenantScopedMixin
+from rest_framework import permissions, serializers, status, viewsets
 from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.tokens import RefreshToken
 
+from accounts.models import User, UserRole
+from accounts.permissions import IsOrgAdminOrSuperAdmin, get_role_capabilities
 from accounts.serializers import LoginSerializer, RegisterSerializer, UserProfileSerializer
 from accounts.tokens import LogistiQTokenObtainPairSerializer
 
@@ -82,3 +85,52 @@ class LogoutView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
         return Response({"detail": "Successfully logged out."})
+
+
+class PermissionsSummaryView(APIView):
+    """Return the authenticated user's role and resolved capability set."""
+
+    permission_classes = [permissions.IsAuthenticated]
+
+    @extend_schema(responses={200: dict})
+    def get(self, request: Request) -> Response:
+        return Response(
+            {
+                "role": request.user.role,
+                "organization_id": str(request.user.organization_id)
+                if request.user.organization_id
+                else None,
+                "capabilities": get_role_capabilities(request.user.role),
+            }
+        )
+
+
+class OrgUserCreateSerializer(serializers.ModelSerializer):
+    password = serializers.CharField(write_only=True, min_length=8)
+
+    class Meta:
+        model = User
+        fields = ("id", "email", "full_name", "phone", "role", "password", "is_active")
+        read_only_fields = ("id",)
+
+    def validate_role(self, value: str) -> str:
+        request = self.context.get("request")
+        if value == UserRole.SUPER_ADMIN and request and request.user.role != UserRole.SUPER_ADMIN:
+            raise serializers.ValidationError("Only Super Admins can assign SUPER_ADMIN role.")
+        return value
+
+    def create(self, validated_data: dict) -> User:
+        password = validated_data.pop("password")
+        return User.objects.create_user(password=password, **validated_data)
+
+
+class UserManagementViewSet(TenantScopedMixin, viewsets.ModelViewSet):
+    """Manage organization users (Org Admin and Super Admin only)."""
+
+    queryset = User.objects.select_related("organization").all()
+    permission_classes = [permissions.IsAuthenticated, IsOrgAdminOrSuperAdmin]
+
+    def get_serializer_class(self):
+        if self.action in {"create", "update", "partial_update"}:
+            return OrgUserCreateSerializer
+        return UserProfileSerializer
