@@ -7,6 +7,7 @@ from ml.inventory_optimization.reorder_point import (
     compute_dynamic_reorder_point,
     predict_dynamic_rop_from_series,
 )
+from ml.inventory_optimization.risk import assess_inventory_risk
 from ml.inventory_optimization.safety_stock import (
     calculate_safety_stock,
     estimate_safety_stock_from_history,
@@ -92,4 +93,35 @@ def test_predict_dynamic_rop_captures_rising_trend() -> None:
     )
     assert rising.trend_multiplier > 1.0
     assert rising.reorder_point_units > flat.reorder_point_units
+
+
+def test_stockout_and_overstock_risk_classification() -> None:
+    critical = assess_inventory_risk(
+        sku="SKU-CRIT",
+        current_net_stock=15,
+        avg_daily_demand=12.0,
+        demand_std=3.5,
+        avg_lead_time_days=5.0,
+        lead_time_std_days=1.0,
+        unit_cost=25.0,
+    )
+    assert critical.stockout_risk_tier == "CRITICAL"
+    assert critical.stockout_probability > 0.5
+    assert critical.recommended_action == "REORDER_URGENT"
+    assert critical.recommended_order_qty > 0
+
+    overstock = assess_inventory_risk(
+        sku="SKU-OVER",
+        current_net_stock=5000,
+        avg_daily_demand=8.0,
+        demand_std=2.0,
+        avg_lead_time_days=4.0,
+        unit_cost=40.0,
+    )
+    assert overstock.stockout_risk_tier == "LOW"
+    assert overstock.overstock_risk_tier == "HIGH"
+    assert overstock.overstock_units > 0
+    assert overstock.estimated_excess_annual_holding_cost > 0
+    assert overstock.recommended_action == "LIQUIDATE_EXCESS"
+
 
