@@ -181,3 +181,59 @@ def test_supplier_contracts_upload_validation_and_expiring(settings, tmp_path) -
     assert expiring_resp.status_code == 200
     assert len(expiring_resp.data) == 1
     assert expiring_resp.data[0]["contract_number"] == "CTR-GOOD"
+
+
+@pytest.mark.django_db
+def test_supplier_scorecard_api_updates_reliability_and_performance() -> None:
+    org = Organization.objects.create(name="Scorecard Org")
+    admin = User.objects.create_user(
+        email="score@org.test",
+        password="Password123!",
+        full_name="Scorecard Admin",
+        role=UserRole.ORG_ADMIN,
+        organization=org,
+    )
+    supplier = Supplier.objects.create(
+        organization=org,
+        name="Precision Steel",
+        code="PRS-01",
+        contact_email="qa@precision.test",
+    )
+
+    client = APIClient()
+    client.force_authenticate(user=admin)
+
+    sc1 = client.post(
+        "/api/suppliers/scorecards/",
+        {
+            "supplier": str(supplier.id),
+            "period_label": "2026-Q1",
+            "on_time_delivery_rate": 80.0,
+            "quality_acceptance_rate": 90.0,
+            "fulfillment_rate": 85.0,
+            "responsiveness_score": 85.0,
+        },
+        format="json",
+    )
+    assert sc1.status_code == 201
+    # 0.35*80 + 0.30*90 + 0.25*85 + 0.10*85 = 28 + 27 + 21.25 + 8.5 = 84.75
+    assert sc1.data["composite_score"] == 84.75
+
+    sc2 = client.post(
+        "/api/suppliers/scorecards/",
+        {
+            "supplier": str(supplier.id),
+            "period_label": "2026-Q2",
+            "on_time_delivery_rate": 100.0,
+            "quality_acceptance_rate": 100.0,
+            "fulfillment_rate": 100.0,
+            "responsiveness_score": 100.0,
+        },
+        format="json",
+    )
+    assert sc2.status_code == 201
+
+    perf_resp = client.get(f"/api/suppliers/{supplier.id}/performance/")
+    assert perf_resp.status_code == 200
+    assert perf_resp.data["average_composite_score"] == 92.38
+    assert perf_resp.data["reliability_score"] == 92.38

@@ -4,7 +4,7 @@ from pathlib import Path
 
 from rest_framework import serializers
 
-from suppliers.models import Supplier, SupplierContract, SupplierStatus
+from suppliers.models import Supplier, SupplierContract, SupplierScorecard, SupplierStatus
 
 ALLOWED_CONTRACT_EXTENSIONS = {".pdf", ".docx", ".txt", ".csv"}
 MAX_CONTRACT_BYTES = 10 * 1024 * 1024
@@ -117,3 +117,33 @@ class SupplierContractSerializer(serializers.ModelSerializer):
         if supplier and org and supplier.organization_id != org.id:
             raise serializers.ValidationError({"supplier": "Supplier does not belong to your organization."})
         return attrs
+
+
+class SupplierScorecardSerializer(serializers.ModelSerializer):
+    """Serializer for supplier performance scorecards."""
+
+    supplier_name = serializers.CharField(source="supplier.name", read_only=True)
+
+    class Meta:
+        model = SupplierScorecard
+        fields = (
+            "id",
+            "organization",
+            "supplier",
+            "supplier_name",
+            "period_label",
+            "on_time_delivery_rate",
+            "quality_acceptance_rate",
+            "fulfillment_rate",
+            "responsiveness_score",
+            "composite_score",
+            "evaluated_at",
+        )
+        read_only_fields = ("id", "organization", "composite_score", "evaluated_at")
+
+    def validate_supplier(self, value: Supplier) -> Supplier:
+        request = self.context.get("request")
+        org = getattr(getattr(request, "user", None), "organization", None)
+        if org and value.organization_id != org.id:
+            raise serializers.ValidationError("Supplier does not belong to your organization.")
+        return value
