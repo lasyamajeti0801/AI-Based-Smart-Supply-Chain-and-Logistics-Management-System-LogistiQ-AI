@@ -1,11 +1,14 @@
-"""Configurable notification dispatcher honoring per-user category and email preferences."""
+"""Configurable notification dispatcher with preference enforcement and deduplication."""
 
 from __future__ import annotations
+
+from datetime import timedelta
 
 from accounts.models import User
 from django.conf import settings
 from django.core.mail import send_mail
 from django.db import transaction
+from django.utils import timezone
 
 from notifications.models import (
     Notification,
@@ -31,8 +34,9 @@ def dispatch_notification(
     category: str = NotificationCategory.SYSTEM,
     severity: str = NotificationSeverity.INFO,
     action_url: str = "",
+    dedupe_window_minutes: int = 0,
 ) -> Notification | None:
-    """Create in-app notification and optionally dispatch email honoring user preferences."""
+    """Create in-app notification and dispatch email honoring preferences and dedupe window."""
     if recipient.organization is None:
         return None
 
@@ -47,6 +51,17 @@ def dispatch_notification(
 
     if not pref.in_app_enabled and not pref.email_enabled:
         return None
+
+    if dedupe_window_minutes > 0:
+        cutoff = timezone.now() - timedelta(minutes=dedupe_window_minutes)
+        if Notification.objects.filter(
+            recipient=recipient,
+            title=title,
+            category=category,
+            is_read=False,
+            created_at__gte=cutoff,
+        ).exists():
+            return None
 
     notif = Notification.objects.create(
         organization=recipient.organization,

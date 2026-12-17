@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { vi } from "vitest";
 import { NotificationsPage } from "../src/pages/NotificationsPage";
 import { apiClient } from "../src/services/api";
@@ -51,5 +51,12 @@ describe("NotificationsPage", () => {
     });
     expect(screen.getByText("Mark Read")).toBeInTheDocument();
     expect(screen.getByText("Email Digest & Critical Dispatch")).toBeInTheDocument();
+
+    const putSpy = vi.spyOn(apiClient, "put").mockResolvedValueOnce({ data: {} });
+    const checkbox = screen.getByLabelText("Email Digest & Critical Dispatch");
+    fireEvent.click(checkbox);
+    await waitFor(() => {
+      expect(putSpy).toHaveBeenCalledWith("/notifications/preferences/", { email_enabled: false });
+    });
   });
 });
