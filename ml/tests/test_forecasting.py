@@ -5,6 +5,7 @@ import pandas as pd
 
 from ml.evaluation.metrics import compute_regression_metrics
 from ml.forecasting.statistical import forecast_statistical
+from ml.forecasting.xgboost_model import forecast_xgboost
 from ml.preprocessing.sales_pipeline import preprocess_sales_data
 
 
@@ -43,3 +44,15 @@ def test_statistical_forecast_baseline_produces_valid_horizon() -> None:
     assert all(v >= 0.0 for v in res_es.forecast_values)
     assert res_es.metrics["mae"] is not None
     assert res_ma.metrics["rmse"] is not None
+
+
+def test_xgboost_forecast_trains_and_returns_feature_importances() -> None:
+    df = _build_synthetic_sales(60)
+    out = forecast_xgboost(df, horizon=10)
+
+    assert out.model_name == "xgboost_regressor"
+    assert len(out.forecast_dates) == 10
+    assert len(out.forecast_values) == 10
+    assert all(v >= 0.0 for v in out.forecast_values)
+    assert out.metrics["mae"] is not None
+    assert abs(sum(out.feature_importances.values()) - 1.0) < 0.05
