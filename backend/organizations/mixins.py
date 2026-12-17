@@ -6,11 +6,17 @@ from accounts.models import UserRole
 from django.db.models import QuerySet
 from rest_framework import exceptions
 
+from organizations.middleware import TenantHeaderPermission
+
 
 class TenantScopedMixin:
     """Filter querysets by user's organization and assign organization on save."""
 
     organization_field = "organization"
+
+    def get_permissions(self):
+        perms = super().get_permissions()  # type: ignore[misc]
+        return [*perms, TenantHeaderPermission()]
 
     def get_queryset(self) -> QuerySet:
         qs = super().get_queryset()  # type: ignore[misc]
