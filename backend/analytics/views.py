@@ -27,7 +27,7 @@ from analytics.serializers import (
     ForecastRunSerializer,
     MLDatasetSerializer,
 )
-from analytics.services import compute_centralized_overview
+from analytics.services import compute_centralized_overview, compute_financial_analytics
 from ml.forecasting.lstm_model import forecast_lstm
 from ml.forecasting.statistical import forecast_statistical
 from ml.forecasting.xgboost_model import forecast_xgboost
@@ -308,3 +308,19 @@ class BusinessAnalyticsOverviewView(APIView):
         if org is None:
             return Response({"detail": "Organization required."}, status=status.HTTP_400_BAD_REQUEST)
         return Response(compute_centralized_overview(org))
+
+
+class FinancialAnalyticsView(APIView):
+    """Revenue, refunds, COGS, procurement, and fleet/freight cost analytics."""
+
+    permission_classes = [permissions.IsAuthenticated, TenantHeaderPermission, HasRolePermission]
+
+    @property
+    def required_capability(self) -> str:
+        return "analytics:read"
+
+    def get(self, request: Request) -> Response:
+        org = request.user.organization
+        if org is None:
+            return Response({"detail": "Organization required."}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(compute_financial_analytics(org))

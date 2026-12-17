@@ -92,3 +92,12 @@ def test_centralized_business_analytics_overview_api() -> None:
 
     client.force_authenticate(user=customer)
     assert client.get("/api/analytics/overview/").status_code == 403
+
+    client.force_authenticate(user=analyst)
+    fin = client.get("/api/analytics/financials/")
+    assert fin.status_code == 200
+    assert fin.data["gross_revenue"] == 5400.0
+    assert fin.data["expenditure_breakdown"]["procurement"] == 2500.0
+    assert fin.data["net_operating_margin"] == 2900.0
+    assert len(fin.data["monthly_trend"]) == 1
+
