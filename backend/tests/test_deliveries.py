@@ -224,4 +224,38 @@ def test_delivery_assignment_status_workflow_and_pod() -> None:
     assert "DEL-WF-1" in csv_resp.content.decode()
 
 
+@pytest.mark.django_db
+def test_delivery_route_optimization_comparison_api() -> None:
+    org = Organization.objects.create(name="RouteOps")
+    admin = User.objects.create_user(
+        email="route@routeops.com",
+        password="Password123!",
+        full_name="Dispatcher",
+        role=UserRole.ORG_ADMIN,
+        organization=org,
+    )
+    client = APIClient()
+    client.force_authenticate(user=admin)
+
+    resp = client.post(
+        "/api/deliveries/optimize-route/",
+        {
+            "num_vehicles": 2,
+            "vehicle_capacity": 40,
+            "cost_per_km": 2.0,
+            "waypoints": [
+                {"id": "DEPOT", "name": "Hub", "lat": 30.2672, "lng": -97.7431, "demand_units": 0},
+                {"id": "D1", "name": "Stop 1", "lat": 30.39, "lng": -97.72, "demand_units": 15},
+                {"id": "D2", "name": "Stop 2", "lat": 30.28, "lng": -97.62, "demand_units": 20},
+                {"id": "D3", "name": "Stop 3", "lat": 30.18, "lng": -97.79, "demand_units": 15},
+            ],
+        },
+        format="json",
+    )
+    assert resp.status_code == 200
+    assert resp.data["best_algorithm"] in {"shortest_path_2opt", "genetic_algorithm", "ortools_cvrp"}
+    assert len(resp.data["solutions"]) == 3
+
+
+
 

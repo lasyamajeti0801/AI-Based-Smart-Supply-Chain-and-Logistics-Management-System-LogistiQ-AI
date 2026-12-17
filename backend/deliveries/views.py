@@ -27,6 +27,8 @@ from deliveries.services import (
     capture_proof_of_delivery,
     transition_delivery_status,
 )
+from ml.route_optimization.geo import Waypoint
+from ml.route_optimization.ortools_vrp import compare_routing_algorithms
 
 
 class DeliveryViewSet(TenantScopedMixin, viewsets.ModelViewSet):
@@ -192,3 +194,82 @@ class DeliveryViewSet(TenantScopedMixin, viewsets.ModelViewSet):
         for d in self.get_queryset():
             writer.writerow([d.delivery_number, d.recipient_name, d.status, d.distance_km, d.estimated_cost])
         return response
+
+    @action(detail=False, methods=["post"], url_path="optimize-route")
+    def optimize_route(self, request: Request) -> Response:
+        num_vehicles = int(request.data.get("num_vehicles", 1))
+        vehicle_capacity = int(request.data.get("vehicle_capacity", 100))
+        cost_per_km = float(request.data.get("cost_per_km", 1.8))
+
+        raw_stops = request.data.get("waypoints")
+        waypoints: list[Waypoint] = []
+        if isinstance(raw_stops, list) and len(raw_stops) >= 2:
+            try:
+                for idx, s in enumerate(raw_stops):
+                    waypoints.append(
+                        Waypoint(
+                            id=str(s.get("id", f"STOP-{idx}")),
+                            name=str(s.get("name", f"Stop {idx}")),
+                            lat=float(s["lat"]),
+                            lng=float(s["lng"]),
+                            demand_units=int(s.get("demand_units", 0 if idx == 0 else 10)),
+                            service_minutes=int(s.get("service_minutes", 10)),
+                            time_window_start_min=int(s.get("time_window_start_min", 0)),
+                            time_window_end_min=int(s.get("time_window_end_min", 1440)),
+                        )
+                    )
+            except (KeyError, TypeError, ValueError) as exc:
+                return Response({"detail": f"Invalid waypoint payload: {exc}"}, status=status.HTTP_400_BAD_REQUEST)
+        else:
+            # Build waypoints automatically from scheduled/assigned deliveries with coordinates
+            deliveries = (
+                self.get_queryset()
+                .filter(
+                    status__in=[DeliveryStatus.SCHEDULED, DeliveryStatus.ASSIGNED],
+                    destination_lat__isnull=False,
+                    destination_lng__isnull=False,
+                )
+                .order_by("scheduled_window_start")
+            )
+            if not deliveries.exists():
+                return Response(
+                    {"detail": "Provide at least 2 waypoints (depot + stops) or deliveries with lat/lng coordinates."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            depot = request.data.get("depot") or {"lat": 30.2672, "lng": -97.7431, "name": "Central Warehouse"}
+            waypoints.append(
+                Waypoint(
+                    id="DEPOT",
+                    name=str(depot.get("name", "Central Warehouse")),
+                    lat=float(depot["lat"]),
+                    lng=float(depot["lng"]),
+                    demand_units=0,
+                )
+            )
+            for d in deliveries:
+                waypoints.append(
+                    Waypoint(
+                        id=d.delivery_number,
+                        name=d.recipient_name,
+                        lat=float(d.destination_lat),
+                        lng=float(d.destination_lng),
+                        demand_units=10,
+                    )
+                )
+
+        try:
+            comparison = compare_routing_algorithms(
+                waypoints,
+                num_vehicles=num_vehicles,
+                vehicle_capacity=vehicle_capacity,
+                cost_per_km=cost_per_km,
+            )
+        except ValueError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+        return Response(
+            {
+                "waypoints": [{"id": w.id, "name": w.name, "lat": w.lat, "lng": w.lng, "demand_units": w.demand_units} for w in waypoints],
+                **comparison,
+            }
+        )
