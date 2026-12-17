@@ -123,3 +123,75 @@ class PurchaseOrderItem(models.Model):
     def save(self, *args, **kwargs) -> None:
         self.line_total = Decimal(self.quantity_ordered) * self.unit_cost
         super().save(*args, **kwargs)
+
+
+class GoodsReceipt(models.Model):
+    """Goods receipt note (GRN) recording physical delivery against a PO."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    organization = models.ForeignKey(
+        Organization,
+        on_delete=models.CASCADE,
+        related_name="goods_receipts",
+    )
+    purchase_order = models.ForeignKey(
+        PurchaseOrder,
+        on_delete=models.CASCADE,
+        related_name="receipts",
+    )
+    receipt_number = models.CharField(max_length=64)
+    received_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+    )
+    received_lines = models.JSONField(default=list)
+    notes = models.TextField(blank=True)
+    received_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-received_at"]
+
+
+class InvoiceMatchStatus(models.TextChoices):
+    PENDING = "PENDING", "Pending Match"
+    MATCHED = "MATCHED", "Three-Way Matched"
+    DISCREPANCY = "DISCREPANCY", "Discrepancy Flagged"
+    PAID = "PAID", "Paid"
+
+
+class SupplierInvoice(models.Model):
+    """Supplier invoice matched against PO and received quantities."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    organization = models.ForeignKey(
+        Organization,
+        on_delete=models.CASCADE,
+        related_name="supplier_invoices",
+    )
+    purchase_order = models.ForeignKey(
+        PurchaseOrder,
+        on_delete=models.CASCADE,
+        related_name="invoices",
+    )
+    invoice_number = models.CharField(max_length=64)
+    invoice_amount = models.DecimalField(max_digits=14, decimal_places=2)
+    matched_amount = models.DecimalField(max_digits=14, decimal_places=2, default=Decimal("0.00"))
+    variance_amount = models.DecimalField(max_digits=14, decimal_places=2, default=Decimal("0.00"))
+    match_status = models.CharField(
+        max_length=20,
+        choices=InvoiceMatchStatus.choices,
+        default=InvoiceMatchStatus.PENDING,
+    )
+    issued_date = models.DateField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["organization", "invoice_number"],
+                name="uniq_supplier_invoice_org_number",
+            ),
+        ]

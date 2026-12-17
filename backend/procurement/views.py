@@ -1,19 +1,35 @@
-"""Purchase Order CRUD and multi-level approval workflow ViewSet."""
+"""Purchase Order, Goods Receipt, and Three-Way Invoice Matching ViewSets."""
 
 from accounts.permissions import HasRolePermission
 from django.utils import timezone
+from drf_spectacular.utils import extend_schema
 from organizations.mixins import TenantScopedMixin
 from rest_framework import permissions, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.request import Request
 from rest_framework.response import Response
 
-from procurement.models import PurchaseOrder, PurchaseOrderStatus
-from procurement.serializers import PurchaseOrderSerializer
+from procurement.models import (
+    GoodsReceipt,
+    PurchaseOrder,
+    PurchaseOrderStatus,
+    SupplierInvoice,
+)
+from procurement.serializers import (
+    GoodsReceiptCreateSerializer,
+    GoodsReceiptSerializer,
+    PurchaseOrderSerializer,
+    SupplierInvoiceSerializer,
+)
+from procurement.services import (
+    ProcurementWorkflowError,
+    perform_three_way_match,
+    process_goods_receipt,
+)
 
 
 class PurchaseOrderViewSet(TenantScopedMixin, viewsets.ModelViewSet):
-    """Manage purchase orders and approval state transitions."""
+    """Manage purchase orders, approvals, and goods receipt intake."""
 
     queryset = (
         PurchaseOrder.objects.select_related("supplier", "warehouse", "created_by", "approved_by")
@@ -96,3 +112,53 @@ class PurchaseOrderViewSet(TenantScopedMixin, viewsets.ModelViewSet):
         po.status = PurchaseOrderStatus.CANCELLED
         po.save(update_fields=["status", "updated_at"])
         return Response(PurchaseOrderSerializer(po).data)
+
+    @action(detail=True, methods=["post"], url_path="receive")
+    @extend_schema(request=GoodsReceiptCreateSerializer, responses={201: GoodsReceiptSerializer})
+    def receive(self, request: Request, pk=None) -> Response:
+        po = self.get_object()
+        serializer = GoodsReceiptCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            receipt = process_goods_receipt(
+                po=po,
+                receipt_number=serializer.validated_data["receipt_number"],
+                lines=serializer.validated_data["lines"],
+                received_by=request.user,
+                notes=serializer.validated_data["notes"],
+            )
+        except ProcurementWorkflowError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(GoodsReceiptSerializer(receipt).data, status=status.HTTP_201_CREATED)
+
+
+class GoodsReceiptViewSet(TenantScopedMixin, viewsets.ReadOnlyModelViewSet):
+    """Read-only view of recorded goods receipt notes."""
+
+    queryset = GoodsReceipt.objects.select_related("purchase_order").all()
+    serializer_class = GoodsReceiptSerializer
+    permission_classes = [permissions.IsAuthenticated, HasRolePermission]
+    filterset_fields = ["purchase_order"]
+
+    @property
+    def required_capability(self) -> str:
+        return "procurement:read"
+
+
+class SupplierInvoiceViewSet(TenantScopedMixin, viewsets.ModelViewSet):
+    """Manage supplier invoices and automatic 3-way matching."""
+
+    queryset = SupplierInvoice.objects.select_related("purchase_order").all()
+    serializer_class = SupplierInvoiceSerializer
+    permission_classes = [permissions.IsAuthenticated, HasRolePermission]
+    filterset_fields = ["purchase_order", "match_status"]
+
+    @property
+    def required_capability(self) -> str:
+        if self.request.method in permissions.SAFE_METHODS:
+            return "procurement:read"
+        return "procurement:write"
+
+    def perform_create(self, serializer) -> None:
+        invoice = serializer.save(organization=self.request.user.organization)
+        perform_three_way_match(invoice)
