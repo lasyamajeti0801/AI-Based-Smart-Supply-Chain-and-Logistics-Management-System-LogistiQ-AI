@@ -18,6 +18,7 @@ import { NotFoundPage } from "./pages/NotFoundPage";
 import { OrdersPage } from "./pages/OrdersPage";
 import { ProductsPage } from "./pages/ProductsPage";
 import { PurchaseOrdersPage } from "./pages/PurchaseOrdersPage";
+import { StockOptimizationPage } from "./pages/StockOptimizationPage";
 import { SuppliersPage } from "./pages/SuppliersPage";
 import { WarehousesPage } from "./pages/WarehousesPage";
 
@@ -45,6 +46,7 @@ export function AppRoutes() {
           <Route path="/purchase-orders" element={<PurchaseOrdersPage />} />
           <Route path="/orders" element={<OrdersPage />} />
           <Route path="/forecasting" element={<ForecastingPage />} />
+          <Route path="/stock-optimization" element={<StockOptimizationPage />} />
           <Route path="*" element={<NotFoundPage />} />
         </Routes>
       </AppShell>

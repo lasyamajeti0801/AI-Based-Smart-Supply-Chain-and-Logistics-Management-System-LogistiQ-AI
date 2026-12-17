@@ -4,17 +4,22 @@ from __future__ import annotations
 
 import dataclasses
 import io
+from datetime import timedelta
 
 import pandas as pd
 from accounts.permissions import HasRolePermission
+from django.db.models import Sum
+from django.utils import timezone
 from drf_spectacular.utils import extend_schema
+from inventory.models import InventoryItem, MovementType, StockMovement
 from orders.models import SalesOrderItem
-from organizations.mixins import TenantScopedMixin
+from organizations.mixins import TenantHeaderPermission, TenantScopedMixin
 from rest_framework import permissions, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.request import Request
 from rest_framework.response import Response
+from rest_framework.views import APIView
 
 from analytics.models import ForecastRun, MLDataset
 from analytics.serializers import (
@@ -25,6 +30,7 @@ from analytics.serializers import (
 from ml.forecasting.lstm_model import forecast_lstm
 from ml.forecasting.statistical import forecast_statistical
 from ml.forecasting.xgboost_model import forecast_xgboost
+from ml.inventory_optimization.risk import assess_inventory_risk
 from ml.preprocessing.sales_pipeline import preprocess_sales_data
 
 
@@ -158,3 +164,130 @@ class MLDatasetViewSet(TenantScopedMixin, viewsets.ReadOnlyModelViewSet):
     @property
     def required_capability(self) -> str:
         return "analytics:read"
+
+
+class StockOptimizationView(APIView):
+    """Compute AI inventory recommendations (EOQ, Safety Stock, Dynamic ROP, Risk) from live records."""
+
+    permission_classes = [permissions.IsAuthenticated, TenantHeaderPermission, HasRolePermission]
+
+    @property
+    def required_capability(self) -> str:
+        return "inventory:read"
+
+    def get(self, request: Request) -> Response:
+        org = request.user.organization
+        if org is None:
+            return Response({"results": [], "summary": {"total_skus": 0, "urgent_reorders": 0, "overstock_skus": 0}})
+
+        service_level = float(request.query_params.get("service_level", 0.95))
+        seasonality = float(request.query_params.get("seasonality_factor", 1.0))
+        if not 0.5 <= service_level < 1.0:
+            return Response({"detail": "service_level must be in [0.5, 1.0)."}, status=status.HTTP_400_BAD_REQUEST)
+        if seasonality <= 0:
+            return Response({"detail": "seasonality_factor must be positive."}, status=status.HTTP_400_BAD_REQUEST)
+
+        since = timezone.now() - timedelta(days=30)
+        sales_by_product = dict(
+            SalesOrderItem.objects.filter(
+                sales_order__organization=org,
+                sales_order__created_at__gte=since,
+            )
+            .values_list("product_id")
+            .annotate(total_qty=Sum("quantity"))
+        )
+        outflows_by_product = dict(
+            StockMovement.objects.filter(
+                organization=org,
+                movement_type=MovementType.STOCK_OUT,
+                created_at__gte=since,
+            )
+            .values_list("inventory_item__product_id")
+            .annotate(total_qty=Sum("quantity_delta"))
+        )
+
+        items = (
+            InventoryItem.objects.filter(organization=org)
+            .select_related("product", "product__preferred_supplier")
+            .order_by("product__sku", "warehouse_code")
+        )
+
+        recommendations = []
+        urgent_count = 0
+        standard_count = 0
+        overstock_count = 0
+        total_excess_cost = 0.0
+
+        for item in items:
+            product = item.product
+            total_30d = float(sales_by_product.get(product.id) or abs(outflows_by_product.get(product.id) or 0))
+            avg_daily = total_30d / 30.0
+            demand_std = round(avg_daily * 0.25, 2) if avg_daily > 0 else 0.0
+            lead_time = float(product.preferred_supplier.lead_time_days) if product.preferred_supplier else 7.0
+            unit_cost = max(float(product.unit_cost), 1.0)
+
+            assessment = assess_inventory_risk(
+                sku=product.sku,
+                current_net_stock=item.available_quantity,
+                avg_daily_demand=avg_daily,
+                demand_std=demand_std,
+                avg_lead_time_days=lead_time,
+                lead_time_std_days=max(0.5, lead_time * 0.15),
+                unit_cost=unit_cost,
+                service_level=service_level,
+                seasonality_factor=seasonality,
+            )
+            if assessment.recommended_action == "REORDER_URGENT":
+                urgent_count += 1
+            elif assessment.recommended_action == "REORDER_STANDARD":
+                standard_count += 1
+            if assessment.overstock_risk_tier in {"HIGH", "MEDIUM"}:
+                overstock_count += 1
+            total_excess_cost += assessment.estimated_excess_annual_holding_cost
+
+            row = dataclasses.asdict(assessment)
+            row["product_id"] = str(product.id)
+            row["product_name"] = product.name
+            row["warehouse_code"] = item.warehouse_code
+            row["configured_reorder_level"] = item.reorder_level
+            row["demand_source"] = (
+                "sales_orders_30d"
+                if product.id in sales_by_product
+                else ("stock_out_30d" if product.id in outflows_by_product else "no_recent_outflow")
+            )
+            recommendations.append(row)
+
+        return Response(
+            {
+                "summary": {
+                    "total_skus": len(recommendations),
+                    "urgent_reorders": urgent_count,
+                    "standard_reorders": standard_count,
+                    "overstock_skus": overstock_count,
+                    "total_excess_annual_holding_cost": round(total_excess_cost, 2),
+                    "service_level": service_level,
+                    "seasonality_factor": seasonality,
+                },
+                "results": recommendations,
+            }
+        )
+
+    def post(self, request: Request) -> Response:
+        try:
+            assessment = assess_inventory_risk(
+                sku=str(request.data.get("sku", "CUSTOM-SKU")),
+                current_net_stock=int(request.data.get("current_net_stock", 0)),
+                avg_daily_demand=float(request.data.get("avg_daily_demand", 10.0)),
+                demand_std=float(request.data.get("demand_std", 2.5)),
+                avg_lead_time_days=float(request.data.get("avg_lead_time_days", 7.0)),
+                lead_time_std_days=float(request.data.get("lead_time_std_days", 1.0)),
+                unit_cost=float(request.data.get("unit_cost", 20.0)),
+                ordering_cost=float(request.data.get("ordering_cost", 50.0)),
+                holding_rate=float(request.data.get("holding_rate", 0.2)),
+                service_level=float(request.data.get("service_level", 0.95)),
+                seasonality_factor=float(request.data.get("seasonality_factor", 1.0)),
+                trend_multiplier=float(request.data.get("trend_multiplier", 1.0)),
+            )
+        except (TypeError, ValueError) as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(dataclasses.asdict(assessment))
