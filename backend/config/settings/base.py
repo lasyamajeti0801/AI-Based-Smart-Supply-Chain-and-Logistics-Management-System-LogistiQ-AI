@@ -52,6 +52,7 @@ LOCAL_APPS: list[str] = [
     "warehouses",
     "procurement",
     "orders",
+    "deliveries",
     "analytics",
 ]
 
