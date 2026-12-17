@@ -1,3 +1,30 @@
 # LogistiQ AI — AI-Based Smart Supply Chain and Logistics Management System
 
-Enterprise-grade, multi-organization supply chain and logistics platform powered by Django, React TypeScript, PostgreSQL, Redis, Celery, and Machine Learning.
+LogistiQ AI is an enterprise-grade, multi-organization supply chain and logistics management platform combining Django REST Framework, React TypeScript, PostgreSQL, Redis, Celery, Channels, and Machine Learning pipelines.
+
+## Architecture Overview
+
+```mermaid
+flowchart LR
+    UI["React + TypeScript + Vite"] -->|REST / JWT / WS| API["Django REST Framework + Channels"]
+    API --> PG["PostgreSQL"]
+    API --> RD["Redis Cache & Broker"]
+    RD --> CW["Celery Workers"]
+    API --> ML["ML Pipelines (XGBoost, LSTM, OR-Tools, RF, SHAP)"]
+```
+
+## Core Capabilities
+- **Multi-Tenant RBAC**: 8 role-based dashboards with strict backend organization isolation.
+- **Operations**: Suppliers, Product Catalog, Inventory Control, Warehouses, Procurement, Sales Orders, Fleet & Delivery Management, and WebSocket Shipment Tracking.
+- **AI / ML**: Demand Forecasting (Statistical, XGBoost, LSTM), EOQ/Safety Stock/ROP Optimization, Route Optimization (Shortest Path, Genetic Algorithm, OR-Tools), Supplier Risk + SHAP, and Predictive Maintenance.
+
+## Quick Start
+See [Development Setup Guide](docs/development_setup.md) or launch the full stack with:
+```bash
+docker compose up --build
+```
+
+## Documentation & Tracking
+- [Development Progress Tracker](DEVELOPMENT_TRACKER.md)
+- [Contributing Guidelines](CONTRIBUTING.md)
+- [Security Policy](SECURITY.md)
