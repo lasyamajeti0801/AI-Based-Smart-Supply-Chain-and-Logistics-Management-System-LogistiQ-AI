@@ -163,3 +163,59 @@ def test_inventory_transfer_and_adjustment_workflows() -> None:
     assert adj_resp.status_code == 200
     assert adj_resp.data["inventory_item"]["quantity"] == 38
     assert adj_resp.data["movement"]["quantity_delta"] == -2
+
+
+@pytest.mark.django_db
+def test_low_stock_alert_trigger_threshold_and_auto_resolve() -> None:
+    org = Organization.objects.create(name="Alert Org")
+    mgr = User.objects.create_user(
+        email="alerts@stock.test",
+        password="Password123!",
+        full_name="Alert Manager",
+        role=UserRole.INVENTORY_MANAGER,
+        organization=org,
+    )
+    product = Product.objects.create(
+        organization=org, sku="ALT-1", name="Packaging Tape", reorder_level=20
+    )
+    client = APIClient()
+    client.force_authenticate(user=mgr)
+
+    in_resp = client.post(
+        "/api/inventory/stock-in/",
+        {"product_id": str(product.id), "warehouse_code": "MAIN", "quantity": 30},
+        format="json",
+    )
+    item_id = in_resp.data["inventory_item"]["id"]
+
+    # Stock-out drops available quantity to 5 <= reorder_level (20) => CRITICAL alert
+    client.post(
+        "/api/inventory/stock-out/",
+        {"product_id": str(product.id), "warehouse_code": "MAIN", "quantity": 25},
+        format="json",
+    )
+    alerts = client.get("/api/inventory/alerts/?is_resolved=false")
+    assert alerts.status_code == 200
+    assert alerts.data["count"] == 1
+    assert alerts.data["results"][0]["severity"] == "CRITICAL"
+
+    low_items = client.get("/api/inventory/low-stock/")
+    assert len(low_items.data) == 1
+
+    # Replenishing stock above threshold auto-resolves open alert
+    client.post(
+        "/api/inventory/stock-in/",
+        {"product_id": str(product.id), "warehouse_code": "MAIN", "quantity": 40},
+        format="json",
+    )
+    open_after = client.get("/api/inventory/alerts/?is_resolved=false")
+    assert open_after.data["count"] == 0
+
+    # Lowering threshold updates config cleanly
+    thresh = client.patch(
+        f"/api/inventory/{item_id}/threshold/",
+        {"reorder_level": 15, "max_stock_level": 200},
+        format="json",
+    )
+    assert thresh.status_code == 200
+    assert thresh.data["reorder_level"] == 15

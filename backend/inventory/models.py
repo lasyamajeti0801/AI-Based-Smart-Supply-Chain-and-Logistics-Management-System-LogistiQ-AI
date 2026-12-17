@@ -111,3 +111,42 @@ class StockMovement(models.Model):
 
     def __str__(self) -> str:
         return f"{self.movement_type} ({self.quantity_delta:+d}) on {self.inventory_item}"
+
+
+class AlertSeverity(models.TextChoices):
+    LOW = "LOW", "Low Stock"
+    CRITICAL = "CRITICAL", "Critical"
+    OUT_OF_STOCK = "OUT_OF_STOCK", "Out of Stock"
+
+
+class LowStockAlert(models.Model):
+    """Alert generated when an inventory item breaches its reorder threshold."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    organization = models.ForeignKey(
+        Organization,
+        on_delete=models.CASCADE,
+        related_name="low_stock_alerts",
+    )
+    inventory_item = models.ForeignKey(
+        InventoryItem,
+        on_delete=models.CASCADE,
+        related_name="alerts",
+    )
+    current_available = models.PositiveIntegerField()
+    reorder_level = models.PositiveIntegerField()
+    recommended_order_qty = models.PositiveIntegerField(default=0)
+    severity = models.CharField(
+        max_length=20,
+        choices=AlertSeverity.choices,
+        default=AlertSeverity.LOW,
+    )
+    is_resolved = models.BooleanField(default=False, db_index=True)
+    resolved_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self) -> str:
+        return f"{self.severity}: {self.inventory_item} ({self.current_available}/{self.reorder_level})"
