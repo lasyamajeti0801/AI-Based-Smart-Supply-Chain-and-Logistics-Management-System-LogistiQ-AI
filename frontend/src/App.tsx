@@ -13,6 +13,7 @@ import { WarehouseDashboardPage } from "./pages/dashboards/WarehouseDashboardPag
 import { LandingPage } from "./pages/LandingPage";
 import { LoginPage } from "./pages/LoginPage";
 import { NotFoundPage } from "./pages/NotFoundPage";
+import { SuppliersPage } from "./pages/SuppliersPage";
 
 const queryClient = new QueryClient();
 
@@ -31,6 +32,7 @@ export function AppRoutes() {
           <Route path="/dashboard/customer" element={<CustomerDashboardPage />} />
           <Route path="/dashboard/delivery" element={<DeliveryAgentDashboardPage />} />
           <Route path="/dashboard/analyst" element={<AnalystDashboardPage />} />
+          <Route path="/suppliers" element={<SuppliersPage />} />
           <Route path="*" element={<NotFoundPage />} />
         </Routes>
       </AppShell>

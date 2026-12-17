@@ -33,6 +33,11 @@ export const ROLE_NAV_ITEMS: NavItem[] = [
   },
   { to: "/dashboard/supplier", label: "Supplier Portal", roles: ["SUPER_ADMIN", "ORG_ADMIN", "SUPPLIER"] },
   {
+    to: "/suppliers",
+    label: "Suppliers",
+    roles: ["SUPER_ADMIN", "ORG_ADMIN", "SUPPLIER", "ANALYST"],
+  },
+  {
     to: "/dashboard/delivery",
     label: "Deliveries",
     roles: ["SUPER_ADMIN", "ORG_ADMIN", "DELIVERY_AGENT"],
