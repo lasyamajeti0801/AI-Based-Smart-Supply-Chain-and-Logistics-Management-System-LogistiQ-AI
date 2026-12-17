@@ -22,6 +22,7 @@ import { StockOptimizationPage } from "./pages/StockOptimizationPage";
 import { DeliveriesPage } from "./pages/DeliveriesPage";
 import { RouteOptimizationPage } from "./pages/RouteOptimizationPage";
 import { FleetPage } from "./pages/FleetPage";
+import { SupplierRiskPage } from "./pages/SupplierRiskPage";
 import { SuppliersPage } from "./pages/SuppliersPage";
 import { WarehousesPage } from "./pages/WarehousesPage";
 
@@ -53,6 +54,7 @@ export function AppRoutes() {
           <Route path="/deliveries" element={<DeliveriesPage />} />
           <Route path="/route-optimization" element={<RouteOptimizationPage />} />
           <Route path="/fleet" element={<FleetPage />} />
+          <Route path="/supplier-risk" element={<SupplierRiskPage />} />
           <Route path="*" element={<NotFoundPage />} />
         </Routes>
       </AppShell>
