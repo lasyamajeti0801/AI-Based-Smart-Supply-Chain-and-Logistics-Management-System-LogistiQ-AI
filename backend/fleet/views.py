@@ -3,14 +3,15 @@
 from __future__ import annotations
 
 from accounts.permissions import HasRolePermission
+from django.utils import timezone
 from organizations.mixins import TenantScopedMixin
 from rest_framework import permissions, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.request import Request
 from rest_framework.response import Response
 
-from fleet.models import Driver, Vehicle, VehicleStatus
-from fleet.serializers import DriverSerializer, VehicleSerializer
+from fleet.models import Driver, MaintenanceRecord, MaintenanceStatus, Vehicle, VehicleStatus
+from fleet.serializers import DriverSerializer, MaintenanceRecordSerializer, VehicleSerializer
 
 
 class VehicleViewSet(TenantScopedMixin, viewsets.ModelViewSet):
@@ -59,3 +60,49 @@ class DriverViewSet(TenantScopedMixin, viewsets.ModelViewSet):
             vehicle.status = VehicleStatus.IN_USE
             vehicle.save(update_fields=["status", "updated_at"])
         return Response(self.get_serializer(driver).data)
+
+
+class MaintenanceRecordViewSet(TenantScopedMixin, viewsets.ModelViewSet):
+    """Maintenance scheduling, workshop intake, and completion APIs."""
+
+    queryset = MaintenanceRecord.objects.select_related("vehicle")
+    serializer_class = MaintenanceRecordSerializer
+    permission_classes = [permissions.IsAuthenticated, HasRolePermission]
+    filterset_fields = ["vehicle", "status", "is_breakdown", "maintenance_type"]
+
+    @property
+    def required_capability(self) -> str:
+        if self.action in {"list", "retrieve", "upcoming"}:
+            return "fleet:read"
+        return "fleet:write"
+
+    @action(detail=False, methods=["get"])
+    def upcoming(self, request: Request) -> Response:
+        qs = self.get_queryset().filter(
+            status__in=[MaintenanceStatus.SCHEDULED, MaintenanceStatus.IN_PROGRESS]
+        ).order_by("scheduled_date")
+        return Response(self.get_serializer(qs, many=True).data)
+
+    @action(detail=True, methods=["post"])
+    def start(self, request: Request, pk=None) -> Response:
+        record = self.get_object()
+        record.status = MaintenanceStatus.IN_PROGRESS
+        record.save(update_fields=["status"])
+        record.vehicle.status = VehicleStatus.MAINTENANCE
+        record.vehicle.save(update_fields=["status", "updated_at"])
+        return Response(self.get_serializer(record).data)
+
+    @action(detail=True, methods=["post"])
+    def complete(self, request: Request, pk=None) -> Response:
+        record = self.get_object()
+        record.status = MaintenanceStatus.COMPLETED
+        record.completed_date = timezone.now().date()
+        record.save(update_fields=["status", "completed_date"])
+        still_in_shop = MaintenanceRecord.objects.filter(
+            vehicle=record.vehicle,
+            status=MaintenanceStatus.IN_PROGRESS,
+        ).exists()
+        if not still_in_shop and record.vehicle.status == VehicleStatus.MAINTENANCE:
+            record.vehicle.status = VehicleStatus.AVAILABLE
+            record.vehicle.save(update_fields=["status", "updated_at"])
+        return Response(self.get_serializer(record).data)
