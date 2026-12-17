@@ -9,6 +9,7 @@ from ml.route_optimization.geo import (
     build_travel_time_matrix,
     haversine_km,
 )
+from ml.route_optimization.ortools_vrp import compare_routing_algorithms, solve_ortools_vrp
 from ml.route_optimization.shortest_path import solve_shortest_path_routes
 
 
@@ -69,5 +70,18 @@ def test_genetic_algorithm_vrp_converges() -> None:
     assert sol.unassigned_stops == []
     assert all(r.total_load <= 40 for r in sol.routes)
     assert sol.total_distance_km > 0
+
+
+def test_ortools_cvrp_and_algorithm_comparison() -> None:
+    wps = sample_waypoints()
+    sol = solve_ortools_vrp(wps, num_vehicles=2, vehicle_capacity=40)
+    assert sol.algorithm == "ortools_cvrp"
+    assert sol.unassigned_stops == []
+    assert all(r.total_load <= 40 for r in sol.routes)
+
+    comparison = compare_routing_algorithms(wps, num_vehicles=2, vehicle_capacity=40)
+    assert comparison["best_algorithm"] in {"shortest_path_2opt", "genetic_algorithm", "ortools_cvrp"}
+    assert len(comparison["solutions"]) == 3
+
 
 
