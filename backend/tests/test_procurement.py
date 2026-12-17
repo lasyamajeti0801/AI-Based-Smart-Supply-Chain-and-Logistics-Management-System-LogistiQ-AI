@@ -213,3 +213,53 @@ def test_goods_receipt_stocks_inventory_and_matches_invoice() -> None:
     )
     assert inv_ok.status_code == 201
     assert inv_ok.data["match_status"] == "MATCHED"
+
+
+@pytest.mark.django_db
+def test_procurement_summary_report_csv_and_tenant_isolation() -> None:
+    org_a = Organization.objects.create(name="Proc Report A")
+    org_b = Organization.objects.create(name="Proc Report B")
+    admin_a = User.objects.create_user(
+        email="rep@proca.test",
+        password="Password123!",
+        full_name="Proc A",
+        role=UserRole.ORG_ADMIN,
+        organization=org_a,
+    )
+    admin_b = User.objects.create_user(
+        email="rep@procb.test",
+        password="Password123!",
+        full_name="Proc B",
+        role=UserRole.ORG_ADMIN,
+        organization=org_b,
+    )
+    sup_a = Supplier.objects.create(
+        organization=org_a, name="Alpha Mfg", code="AM-1", contact_email="am@test.io"
+    )
+    prod_a = Product.objects.create(organization=org_a, sku="REP-1", name="Bearing Set")
+
+    client = APIClient()
+    client.force_authenticate(user=admin_a)
+    po = client.post(
+        "/api/procurement/purchase-orders/",
+        {
+            "po_number": "PO-REP-01",
+            "supplier": str(sup_a.id),
+            "items": [{"product": str(prod_a.id), "quantity_ordered": 8, "unit_cost": "25.00"}],
+        },
+        format="json",
+    ).data
+
+    summary = client.get("/api/procurement/purchase-orders/summary/")
+    assert summary.status_code == 200
+    assert summary.data["total_orders"] == 1
+    assert summary.data["total_spend"] == "200.00"
+
+    csv_resp = client.get("/api/procurement/purchase-orders/export-csv/")
+    assert csv_resp.status_code == 200
+    assert b"PO-REP-01" in csv_resp.content
+
+    # Tenant B cannot see Tenant A POs or summary
+    client.force_authenticate(user=admin_b)
+    assert client.get(f"/api/procurement/purchase-orders/{po['id']}/").status_code == 404
+    assert client.get("/api/procurement/purchase-orders/summary/").data["total_orders"] == 0

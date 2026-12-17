@@ -1,6 +1,11 @@
 """Purchase Order, Goods Receipt, and Three-Way Invoice Matching ViewSets."""
 
+import csv
+import io
+
 from accounts.permissions import HasRolePermission
+from django.db.models import Count, Sum
+from django.http import HttpResponse
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema
 from organizations.mixins import TenantScopedMixin
@@ -130,6 +135,46 @@ class PurchaseOrderViewSet(TenantScopedMixin, viewsets.ModelViewSet):
         except ProcurementWorkflowError as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
         return Response(GoodsReceiptSerializer(receipt).data, status=status.HTTP_201_CREATED)
+
+    @action(detail=False, methods=["get"], url_path="summary")
+    def summary_report(self, request: Request) -> Response:
+        qs = self.get_queryset()
+        by_status = list(
+            qs.values("status").annotate(count=Count("id"), spend=Sum("total_amount")).order_by("status")
+        )
+        top_suppliers = list(
+            qs.values("supplier__id", "supplier__name")
+            .annotate(po_count=Count("id"), total_spend=Sum("total_amount"))
+            .order_by("-total_spend")[:10]
+        )
+        total_spend = qs.aggregate(total=Sum("total_amount"))["total"] or 0
+        invoice_qs = SupplierInvoice.objects.filter(organization=request.user.organization)
+        invoice_summary = list(
+            invoice_qs.values("match_status").annotate(count=Count("id")).order_by("match_status")
+        )
+        return Response(
+            {
+                "total_orders": qs.count(),
+                "total_spend": f"{total_spend:.2f}",
+                "by_status": by_status,
+                "top_suppliers": top_suppliers,
+                "invoice_matching": invoice_summary,
+            }
+        )
+
+    @action(detail=False, methods=["get"], url_path="export-csv")
+    def export_csv(self, request: Request) -> HttpResponse:
+        qs = self.filter_queryset(self.get_queryset())
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        writer.writerow(["po_number", "supplier", "status", "total_amount", "created_at"])
+        for po in qs:
+            writer.writerow(
+                [po.po_number, po.supplier.name, po.status, f"{po.total_amount:.2f}", po.created_at.isoformat()]
+            )
+        resp = HttpResponse(buf.getvalue(), content_type="text/csv")
+        resp["Content-Disposition"] = 'attachment; filename="purchase_orders.csv"'
+        return resp
 
 
 class GoodsReceiptViewSet(TenantScopedMixin, viewsets.ReadOnlyModelViewSet):
