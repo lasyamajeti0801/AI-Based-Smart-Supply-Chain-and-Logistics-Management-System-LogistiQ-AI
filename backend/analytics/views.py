@@ -33,7 +33,11 @@ from analytics.serializers import (
     ForecastRunSerializer,
     MLDatasetSerializer,
 )
-from analytics.services import compute_centralized_overview, compute_financial_analytics
+from analytics.services import (
+    compute_centralized_overview,
+    compute_financial_analytics,
+    generate_executive_recommendations,
+)
 from ml.forecasting.lstm_model import forecast_lstm
 from ml.forecasting.statistical import forecast_statistical
 from ml.forecasting.xgboost_model import forecast_xgboost
@@ -369,3 +373,20 @@ class ExportReportView(APIView):
             {"detail": "Unsupported file_format. Choose 'pdf', 'xlsx', or 'csv'."},
             status=status.HTTP_400_BAD_REQUEST,
         )
+
+
+class RecommendationAssistantView(APIView):
+    """Data-driven supply-chain recommendation assistant backed by live DB records."""
+
+    permission_classes = [permissions.IsAuthenticated, TenantHeaderPermission, HasRolePermission]
+
+    @property
+    def required_capability(self) -> str:
+        return "analytics:read"
+
+    def get(self, request: Request) -> Response:
+        org = request.user.organization
+        if org is None:
+            return Response({"detail": "Organization required."}, status=status.HTTP_400_BAD_REQUEST)
+        q = str(request.query_params.get("q", ""))
+        return Response(generate_executive_recommendations(org, topic_query=q))
