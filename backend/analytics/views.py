@@ -8,6 +8,7 @@ from datetime import timedelta
 
 import pandas as pd
 from accounts.permissions import HasRolePermission
+from config.upload_security import ALLOWED_TABULAR_EXTENSIONS, validate_uploaded_file
 from django.db.models import Sum
 from django.http import HttpResponse
 from django.utils import timezone
@@ -69,10 +70,14 @@ class ForecastViewSet(TenantScopedMixin, viewsets.ReadOnlyModelViewSet):
         horizon = int(request.data.get("horizon_days", 14))
 
         if uploaded is not None:
-            raw_df = pd.read_csv(io.BytesIO(uploaded.read()))
+            safe_name = validate_uploaded_file(uploaded, allowed_extensions=ALLOWED_TABULAR_EXTENSIONS)
+            if safe_name.lower().endswith(".xlsx"):
+                raw_df = pd.read_excel(io.BytesIO(uploaded.read()))
+            else:
+                raw_df = pd.read_csv(io.BytesIO(uploaded.read()))
             MLDataset.objects.create(
                 organization=org,
-                name=uploaded.name,
+                name=safe_name,
                 dataset_type="HISTORICAL_SALES",
                 is_synthetic=False,
                 row_count=len(raw_df),
