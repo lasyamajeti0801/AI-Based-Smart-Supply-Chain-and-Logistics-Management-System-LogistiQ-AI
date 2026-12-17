@@ -150,3 +150,88 @@ class SalesOrderItem(models.Model):
     def save(self, *args, **kwargs) -> None:
         self.line_total = Decimal(self.quantity) * self.unit_price
         super().save(*args, **kwargs)
+
+
+class ReturnStatus(models.TextChoices):
+    REQUESTED = "REQUESTED", "Requested"
+    APPROVED = "APPROVED", "Approved"
+    RESTOCKED = "RESTOCKED", "Restocked"
+    REJECTED = "REJECTED", "Rejected"
+
+
+class OrderReturn(models.Model):
+    """Customer return authorization record for a delivered sales order."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    organization = models.ForeignKey(
+        Organization,
+        on_delete=models.CASCADE,
+        related_name="order_returns",
+    )
+    sales_order = models.ForeignKey(
+        SalesOrder,
+        on_delete=models.CASCADE,
+        related_name="returns",
+    )
+    rma_number = models.CharField(max_length=64)
+    reason = models.TextField()
+    restock_items = models.BooleanField(default=True)
+    status = models.CharField(
+        max_length=20,
+        choices=ReturnStatus.choices,
+        default=ReturnStatus.APPROVED,
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["organization", "rma_number"],
+                name="uniq_rma_org_number",
+            ),
+        ]
+
+
+class RefundStatus(models.TextChoices):
+    PENDING = "PENDING", "Pending"
+    PROCESSED = "PROCESSED", "Processed"
+    FAILED = "FAILED", "Failed"
+
+
+class RefundRecord(models.Model):
+    """Financial refund record linked to a cancelled or returned order."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    organization = models.ForeignKey(
+        Organization,
+        on_delete=models.CASCADE,
+        related_name="refund_records",
+    )
+    sales_order = models.ForeignKey(
+        SalesOrder,
+        on_delete=models.CASCADE,
+        related_name="refunds",
+    )
+    order_return = models.ForeignKey(
+        OrderReturn,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="refunds",
+    )
+    amount = models.DecimalField(
+        max_digits=14,
+        decimal_places=2,
+        validators=[MinValueValidator(Decimal("0.00"))],
+    )
+    status = models.CharField(
+        max_length=20,
+        choices=RefundStatus.choices,
+        default=RefundStatus.PROCESSED,
+    )
+    reference_code = models.CharField(max_length=64, blank=True)
+    processed_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-processed_at"]

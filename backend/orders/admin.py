@@ -1,6 +1,6 @@
 from django.contrib import admin
 
-from orders.models import Customer, SalesOrder, SalesOrderItem
+from orders.models import Customer, OrderReturn, RefundRecord, SalesOrder, SalesOrderItem
 
 
 class SalesOrderItemInline(admin.TabularInline):
@@ -17,3 +17,13 @@ class CustomerAdmin(admin.ModelAdmin):
 class SalesOrderAdmin(admin.ModelAdmin):
     list_display = ("order_number", "customer", "status", "total_amount", "created_at")
     inlines = [SalesOrderItemInline]
+
+
+@admin.register(OrderReturn)
+class OrderReturnAdmin(admin.ModelAdmin):
+    list_display = ("rma_number", "sales_order", "status", "created_at")
+
+
+@admin.register(RefundRecord)
+class RefundRecordAdmin(admin.ModelAdmin):
+    list_display = ("sales_order", "amount", "status", "processed_at")

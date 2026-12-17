@@ -5,7 +5,7 @@ from __future__ import annotations
 from django.db import transaction
 from rest_framework import serializers
 
-from orders.models import Customer, SalesOrder, SalesOrderItem
+from orders.models import Customer, OrderReturn, RefundRecord, SalesOrder, SalesOrderItem
 
 
 class CustomerSerializer(serializers.ModelSerializer):
@@ -123,3 +123,46 @@ class SalesOrderSerializer(serializers.ModelSerializer):
             )
         order.recalculate_total()
         return order
+
+
+class OrderReturnRequestSerializer(serializers.Serializer):
+    rma_number = serializers.CharField(max_length=64)
+    reason = serializers.CharField()
+    restock_items = serializers.BooleanField(default=True)
+    refund_amount = serializers.DecimalField(max_digits=14, decimal_places=2, required=False)
+
+
+class OrderReturnSerializer(serializers.ModelSerializer):
+    order_number = serializers.CharField(source="sales_order.order_number", read_only=True)
+
+    class Meta:
+        model = OrderReturn
+        fields = (
+            "id",
+            "organization",
+            "sales_order",
+            "order_number",
+            "rma_number",
+            "reason",
+            "restock_items",
+            "status",
+            "created_at",
+        )
+
+
+class RefundRecordSerializer(serializers.ModelSerializer):
+    order_number = serializers.CharField(source="sales_order.order_number", read_only=True)
+
+    class Meta:
+        model = RefundRecord
+        fields = (
+            "id",
+            "organization",
+            "sales_order",
+            "order_number",
+            "order_return",
+            "amount",
+            "status",
+            "reference_code",
+            "processed_at",
+        )
