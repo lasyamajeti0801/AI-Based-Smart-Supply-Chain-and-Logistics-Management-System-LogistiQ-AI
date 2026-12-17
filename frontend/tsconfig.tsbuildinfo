@@ -1,0 +1,1 @@
+{"root":["./src/app.tsx","./src/main.tsx","./src/vite-env.d.ts","./src/layouts/appshell.tsx","./src/pages/landingpage.tsx","./src/pages/loginpage.tsx","./src/pages/notfoundpage.tsx","./src/services/api.ts","./src/types/plotly.d.ts","./tests/app.test.tsx","./tests/setup.ts"],"version":"5.9.3"}
