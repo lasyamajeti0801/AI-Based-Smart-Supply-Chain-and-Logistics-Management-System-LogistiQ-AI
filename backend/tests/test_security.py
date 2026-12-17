@@ -1,5 +1,6 @@
 """Security, audit logging, rate limiting, upload validation, and header tests."""
 
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -152,5 +153,22 @@ def test_secure_file_upload_and_tenant_data_protection() -> None:
     assert client.get("/api/audit/", HTTP_X_ORGANIZATION_ID=str(org_a.id)).status_code == 403
     # Normal query only returns org_b logs (0)
     assert client.get("/api/audit/").data["count"] == 0
+
+
+@pytest.mark.django_db
+def test_security_headers_and_secret_hygiene() -> None:
+    client = APIClient()
+    health = client.get("/api/health/")
+    assert health.status_code == 200
+    assert health.headers.get("X-Content-Type-Options") == "nosniff"
+    assert health.headers.get("X-Frame-Options") == "DENY"
+    assert "Content-Security-Policy" in health.headers
+    assert "Referrer-Policy" in health.headers
+
+    repo_root = Path(__file__).resolve().parents[2]
+    assert (repo_root / "SECURITY.md").exists()
+    assert (repo_root / ".env.example").exists()
+    assert not (repo_root / ".env").exists()
+
 
 
