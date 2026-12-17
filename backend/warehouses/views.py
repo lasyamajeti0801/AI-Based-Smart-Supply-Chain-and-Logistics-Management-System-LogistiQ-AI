@@ -8,11 +8,18 @@ from rest_framework.decorators import action
 from rest_framework.request import Request
 from rest_framework.response import Response
 
-from warehouses.models import StorageLocation, Warehouse
+from warehouses.models import BinAllocation, StorageLocation, Warehouse
 from warehouses.serializers import (
+    BinAllocationActionSerializer,
+    BinAllocationSerializer,
     StorageLocationSerializer,
     WarehouseCapacitySerializer,
     WarehouseSerializer,
+)
+from warehouses.services import (
+    WarehouseCapacityExceededError,
+    allocate_to_bin,
+    release_from_bin,
 )
 
 
@@ -66,3 +73,49 @@ class StorageLocationViewSet(TenantScopedMixin, viewsets.ModelViewSet):
         if self.request.method in permissions.SAFE_METHODS:
             return "warehouses:read"
         return "warehouses:write"
+
+
+class BinAllocationViewSet(TenantScopedMixin, viewsets.ReadOnlyModelViewSet):
+    """Manage SKU-to-bin allocations and releases."""
+
+    queryset = BinAllocation.objects.select_related("location", "product").all()
+    serializer_class = BinAllocationSerializer
+    permission_classes = [permissions.IsAuthenticated, HasRolePermission]
+    filterset_fields = ["location", "product"]
+
+    @property
+    def required_capability(self) -> str:
+        if self.action in {"allocate", "release"}:
+            return "warehouses:write"
+        return "warehouses:read"
+
+    @action(detail=False, methods=["post"], url_path="allocate")
+    @extend_schema(request=BinAllocationActionSerializer, responses={200: BinAllocationSerializer})
+    def allocate(self, request: Request) -> Response:
+        serializer = BinAllocationActionSerializer(data=request.data, context={"request": request})
+        serializer.is_valid(raise_exception=True)
+        try:
+            alloc = allocate_to_bin(
+                organization=request.user.organization,
+                location=serializer.validated_data["location_obj"],
+                product=serializer.validated_data["product_obj"],
+                quantity=serializer.validated_data["quantity"],
+            )
+        except (WarehouseCapacityExceededError, ValueError) as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(BinAllocationSerializer(alloc).data)
+
+    @action(detail=False, methods=["post"], url_path="release")
+    @extend_schema(request=BinAllocationActionSerializer, responses={200: BinAllocationSerializer})
+    def release(self, request: Request) -> Response:
+        serializer = BinAllocationActionSerializer(data=request.data, context={"request": request})
+        serializer.is_valid(raise_exception=True)
+        try:
+            alloc = release_from_bin(
+                location=serializer.validated_data["location_obj"],
+                product=serializer.validated_data["product_obj"],
+                quantity=serializer.validated_data["quantity"],
+            )
+        except (WarehouseCapacityExceededError, ValueError) as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(BinAllocationSerializer(alloc).data)
