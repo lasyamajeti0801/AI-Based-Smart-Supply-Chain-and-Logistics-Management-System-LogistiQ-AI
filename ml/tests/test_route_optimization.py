@@ -2,6 +2,7 @@
 
 import pytest
 
+from ml.route_optimization.genetic_algorithm import solve_genetic_routes
 from ml.route_optimization.geo import (
     Waypoint,
     build_distance_matrix,
@@ -53,4 +54,20 @@ def test_shortest_path_baseline_respects_capacity() -> None:
     assert sol_split.unassigned_stops == []
     assert len(sol_split.routes) == 2
     assert all(r.total_load <= 40 for r in sol_split.routes)
+
+
+def test_genetic_algorithm_vrp_converges() -> None:
+    wps = sample_waypoints()
+    sol = solve_genetic_routes(
+        wps,
+        num_vehicles=2,
+        vehicle_capacity=40,
+        population_size=30,
+        generations=40,
+    )
+    assert sol.algorithm == "genetic_algorithm"
+    assert sol.unassigned_stops == []
+    assert all(r.total_load <= 40 for r in sol.routes)
+    assert sol.total_distance_km > 0
+
 
