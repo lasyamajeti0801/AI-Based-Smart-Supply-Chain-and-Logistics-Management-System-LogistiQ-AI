@@ -2,6 +2,7 @@
 
 import pytest
 from accounts.models import User, UserRole
+from inventory.models import InventoryItem
 from organizations.models import Organization
 from products.models import Product
 from rest_framework.test import APIClient
@@ -120,3 +121,95 @@ def test_purchase_order_approval_workflow_and_rbac() -> None:
     assert rej.status_code == 200
     assert rej.data["status"] == "REJECTED"
     assert rej.data["rejection_reason"] == "Exceeds quarterly budget"
+
+
+@pytest.mark.django_db
+def test_goods_receipt_stocks_inventory_and_matches_invoice() -> None:
+    org = Organization.objects.create(name="GRN Match Org")
+    admin = User.objects.create_user(
+        email="admin@grn.test",
+        password="Password123!",
+        full_name="Org Admin",
+        role=UserRole.ORG_ADMIN,
+        organization=org,
+    )
+    supplier = Supplier.objects.create(
+        organization=org, name="Precision Parts", code="PP-1", contact_email="pp@parts.test"
+    )
+    wh = Warehouse.objects.create(organization=org, name="GRN Hub", code="GRN-WH")
+    prod = Product.objects.create(organization=org, sku="GRN-SKU", name="Valve Seal")
+
+    client = APIClient()
+    client.force_authenticate(user=admin)
+
+    po = client.post(
+        "/api/procurement/purchase-orders/",
+        {
+            "po_number": "PO-GRN-01",
+            "supplier": str(supplier.id),
+            "warehouse": str(wh.id),
+            "items": [{"product": str(prod.id), "quantity_ordered": 10, "unit_cost": "15.00"}],
+        },
+        format="json",
+    ).data
+    po_id = po["id"]
+    item_id = po["items"][0]["id"]
+
+    client.post(f"/api/procurement/purchase-orders/{po_id}/submit/")
+    client.post(f"/api/procurement/purchase-orders/{po_id}/approve/")
+
+    # Partial receipt of 6 units => stocks 6 units into GRN-WH
+    grn1 = client.post(
+        f"/api/procurement/purchase-orders/{po_id}/receive/",
+        {
+            "receipt_number": "GRN-001",
+            "lines": [{"item_id": item_id, "quantity": 6}],
+        },
+        format="json",
+    )
+    assert grn1.status_code == 201
+    assert client.get(f"/api/procurement/purchase-orders/{po_id}/").data["status"] == "PARTIALLY_RECEIVED"
+    inv = InventoryItem.objects.get(organization=org, product=prod, warehouse_code="GRN-WH")
+    assert inv.quantity == 6
+
+    # Discrepancy invoice for $150 when only $90 (6 * $15) received
+    inv_bad = client.post(
+        "/api/procurement/invoices/",
+        {
+            "purchase_order": po_id,
+            "invoice_number": "INV-100",
+            "invoice_amount": "150.00",
+            "issued_date": "2026-12-01",
+        },
+        format="json",
+    )
+    assert inv_bad.status_code == 201
+    assert inv_bad.data["match_status"] == "DISCREPANCY"
+    assert inv_bad.data["variance_amount"] == "60.00"
+
+    # Receive remaining 4 units => PO status RECEIVED, inventory=10, new invoice $150 MATCHED
+    grn2 = client.post(
+        f"/api/procurement/purchase-orders/{po_id}/receive/",
+        {
+            "receipt_number": "GRN-002",
+            "lines": [{"item_id": item_id, "quantity": 4}],
+        },
+        format="json",
+    )
+    assert grn2.status_code == 201
+    assert client.get(f"/api/procurement/purchase-orders/{po_id}/").data["status"] == "RECEIVED"
+    inv.refresh_from_db()
+    assert inv.quantity == 10
+
+    inv_ok = client.post(
+        "/api/procurement/invoices/",
+        {
+            "purchase_order": po_id,
+            "invoice_number": "INV-101",
+            "invoice_amount": "150.00",
+            "issued_date": "2026-12-02",
+        },
+        format="json",
+    )
+    assert inv_ok.status_code == 201
+    assert inv_ok.data["match_status"] == "MATCHED"

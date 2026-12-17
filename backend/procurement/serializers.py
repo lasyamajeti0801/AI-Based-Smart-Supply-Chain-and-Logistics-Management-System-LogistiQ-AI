@@ -5,7 +5,7 @@ from __future__ import annotations
 from django.db import transaction
 from rest_framework import serializers
 
-from procurement.models import PurchaseOrder, PurchaseOrderItem
+from procurement.models import GoodsReceipt, PurchaseOrder, PurchaseOrderItem, SupplierInvoice
 
 
 class PurchaseOrderItemSerializer(serializers.ModelSerializer):
@@ -96,3 +96,68 @@ class PurchaseOrderSerializer(serializers.ModelSerializer):
             PurchaseOrderItem.objects.create(purchase_order=po, **item_data)
         po.recalculate_total()
         return po
+
+
+class GoodsReceiptLineInputSerializer(serializers.Serializer):
+    item_id = serializers.UUIDField()
+    quantity = serializers.IntegerField(min_value=1)
+
+
+class GoodsReceiptCreateSerializer(serializers.Serializer):
+    receipt_number = serializers.CharField(max_length=64)
+    lines = GoodsReceiptLineInputSerializer(many=True)
+    notes = serializers.CharField(required=False, allow_blank=True, default="")
+
+
+class GoodsReceiptSerializer(serializers.ModelSerializer):
+    po_number = serializers.CharField(source="purchase_order.po_number", read_only=True)
+
+    class Meta:
+        model = GoodsReceipt
+        fields = (
+            "id",
+            "organization",
+            "purchase_order",
+            "po_number",
+            "receipt_number",
+            "received_by",
+            "received_lines",
+            "notes",
+            "received_at",
+        )
+        read_only_fields = ("id", "organization", "received_by", "received_at")
+
+
+class SupplierInvoiceSerializer(serializers.ModelSerializer):
+    po_number = serializers.CharField(source="purchase_order.po_number", read_only=True)
+
+    class Meta:
+        model = SupplierInvoice
+        fields = (
+            "id",
+            "organization",
+            "purchase_order",
+            "po_number",
+            "invoice_number",
+            "invoice_amount",
+            "matched_amount",
+            "variance_amount",
+            "match_status",
+            "issued_date",
+            "created_at",
+        )
+        read_only_fields = (
+            "id",
+            "organization",
+            "matched_amount",
+            "variance_amount",
+            "match_status",
+            "created_at",
+        )
+
+    def validate_purchase_order(self, value: PurchaseOrder) -> PurchaseOrder:
+        request = self.context.get("request")
+        org = getattr(getattr(request, "user", None), "organization", None)
+        if org and value.organization_id != org.id:
+            raise serializers.ValidationError("Purchase order belongs to another organization.")
+        return value
