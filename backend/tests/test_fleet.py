@@ -186,5 +186,11 @@ def test_vehicle_maintenance_scheduling_and_status_sync() -> None:
     assert analytics.data["total_operational_cost"] == 450.0
     assert analytics.data["avg_km_per_liter"] == 12.0
 
+    pred_resp = client.get("/api/fleet/vehicles/predictive-maintenance/")
+    assert pred_resp.status_code == 200
+    assert len(pred_resp.data["results"]) == 1
+    assert "failure_probability" in pred_resp.data["results"][0]
+
+
 
 

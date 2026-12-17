@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import dataclasses
+
 from accounts.permissions import HasRolePermission
 from django.db.models import Sum
 from django.utils import timezone
@@ -25,6 +27,7 @@ from fleet.serializers import (
     MaintenanceRecordSerializer,
     VehicleSerializer,
 )
+from ml.predictive_maintenance.model import VehicleTelemetry, predict_vehicle_maintenance
 
 
 class VehicleViewSet(TenantScopedMixin, viewsets.ModelViewSet):
@@ -38,9 +41,34 @@ class VehicleViewSet(TenantScopedMixin, viewsets.ModelViewSet):
 
     @property
     def required_capability(self) -> str:
-        if self.action in {"list", "retrieve"}:
+        if self.action in {"list", "retrieve", "predictive_maintenance"}:
             return "fleet:read"
         return "fleet:write"
+
+    @action(detail=False, methods=["get"], url_path="predictive-maintenance")
+    def predictive_maintenance(self, request: Request) -> Response:
+        vehicles = list(self.get_queryset().prefetch_related("maintenance_records"))
+        telemetry: list[VehicleTelemetry] = []
+        for v in vehicles:
+            recs = list(v.maintenance_records.all())
+            breakdowns = sum(1 for r in recs if r.is_breakdown)
+            completed = [r for r in recs if r.status == MaintenanceStatus.COMPLETED]
+            last_service_odo = max((r.odometer_at_service_km for r in completed), default=0.0)
+            km_since = max(0.0, v.odometer_km - last_service_odo)
+            telemetry.append(
+                VehicleTelemetry(
+                    vehicle_id=str(v.id),
+                    registration_number=v.registration_number,
+                    odometer_km=v.odometer_km,
+                    km_since_last_service=km_since,
+                    vehicle_age_years=v.vehicle_age_years,
+                    breakdown_count=breakdowns,
+                    avg_engine_temp_c=v.avg_engine_temp_c,
+                    vibration_index=v.vibration_index,
+                )
+            )
+        preds = predict_vehicle_maintenance(telemetry)
+        return Response({"results": [dataclasses.asdict(p) for p in preds]})
 
 
 class DriverViewSet(TenantScopedMixin, viewsets.ModelViewSet):
@@ -54,9 +82,34 @@ class DriverViewSet(TenantScopedMixin, viewsets.ModelViewSet):
 
     @property
     def required_capability(self) -> str:
-        if self.action in {"list", "retrieve"}:
+        if self.action in {"list", "retrieve", "predictive_maintenance"}:
             return "fleet:read"
         return "fleet:write"
+
+    @action(detail=False, methods=["get"], url_path="predictive-maintenance")
+    def predictive_maintenance(self, request: Request) -> Response:
+        vehicles = list(self.get_queryset().prefetch_related("maintenance_records"))
+        telemetry: list[VehicleTelemetry] = []
+        for v in vehicles:
+            recs = list(v.maintenance_records.all())
+            breakdowns = sum(1 for r in recs if r.is_breakdown)
+            completed = [r for r in recs if r.status == MaintenanceStatus.COMPLETED]
+            last_service_odo = max((r.odometer_at_service_km for r in completed), default=0.0)
+            km_since = max(0.0, v.odometer_km - last_service_odo)
+            telemetry.append(
+                VehicleTelemetry(
+                    vehicle_id=str(v.id),
+                    registration_number=v.registration_number,
+                    odometer_km=v.odometer_km,
+                    km_since_last_service=km_since,
+                    vehicle_age_years=v.vehicle_age_years,
+                    breakdown_count=breakdowns,
+                    avg_engine_temp_c=v.avg_engine_temp_c,
+                    vibration_index=v.vibration_index,
+                )
+            )
+        preds = predict_vehicle_maintenance(telemetry)
+        return Response({"results": [dataclasses.asdict(p) for p in preds]})
 
     @action(detail=True, methods=["post"], url_path="assign-vehicle")
     def assign_vehicle(self, request: Request, pk=None) -> Response:
