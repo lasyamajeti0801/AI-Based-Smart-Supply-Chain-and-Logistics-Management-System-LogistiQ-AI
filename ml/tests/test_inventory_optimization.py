@@ -3,6 +3,10 @@
 import pytest
 
 from ml.inventory_optimization.eoq import calculate_eoq, evaluate_eoq_with_discounts
+from ml.inventory_optimization.reorder_point import (
+    compute_dynamic_reorder_point,
+    predict_dynamic_rop_from_series,
+)
 from ml.inventory_optimization.safety_stock import (
     calculate_safety_stock,
     estimate_safety_stock_from_history,
@@ -49,3 +53,43 @@ def test_safety_stock_increases_with_service_level_and_variability() -> None:
         service_level=0.95,
     )
     assert hist_ss.safety_stock_units > 0
+
+
+def test_dynamic_reorder_point_seasonality_and_trigger() -> None:
+    baseline = compute_dynamic_reorder_point(
+        forecasted_daily_demand=20.0,
+        demand_std=4.0,
+        avg_lead_time_days=5.0,
+        lead_time_std_days=1.0,
+        service_level=0.95,
+        seasonality_factor=1.0,
+        current_net_stock=180,
+    )
+    peak = compute_dynamic_reorder_point(
+        forecasted_daily_demand=20.0,
+        demand_std=4.0,
+        avg_lead_time_days=5.0,
+        lead_time_std_days=1.0,
+        service_level=0.95,
+        seasonality_factor=1.4,
+        current_net_stock=180,
+    )
+    assert peak.reorder_point_units > baseline.reorder_point_units
+    assert baseline.should_reorder is False
+    assert peak.should_reorder is True
+
+
+def test_predict_dynamic_rop_captures_rising_trend() -> None:
+    rising = predict_dynamic_rop_from_series(
+        daily_demands=[10, 12, 14, 18, 22, 28, 32],
+        lead_times_days=[5, 6, 5],
+        service_level=0.95,
+    )
+    flat = predict_dynamic_rop_from_series(
+        daily_demands=[15, 15, 15, 15, 15, 15, 15],
+        lead_times_days=[5, 6, 5],
+        service_level=0.95,
+    )
+    assert rising.trend_multiplier > 1.0
+    assert rising.reorder_point_units > flat.reorder_point_units
+
