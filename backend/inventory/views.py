@@ -1,6 +1,8 @@
-"""Inventory API ViewSets for stock-in, stock-out, and ledger queries."""
+"""Inventory API ViewSets for stock mutations, alerts, thresholds, and ledger."""
 
 from accounts.permissions import HasRolePermission
+from django.db.models import F
+from django.utils import timezone
 from drf_spectacular.utils import extend_schema
 from organizations.mixins import TenantScopedMixin
 from rest_framework import permissions, status, viewsets
@@ -8,9 +10,11 @@ from rest_framework.decorators import action
 from rest_framework.request import Request
 from rest_framework.response import Response
 
-from inventory.models import InventoryItem, StockMovement
+from inventory.models import InventoryItem, LowStockAlert, StockMovement
 from inventory.serializers import (
     InventoryItemSerializer,
+    LowStockAlertSerializer,
+    ReorderThresholdSerializer,
     StockAdjustmentSerializer,
     StockMovementSerializer,
     StockOperationSerializer,
@@ -19,6 +23,7 @@ from inventory.serializers import (
 from inventory.services import (
     InsufficientStockError,
     adjust_stock,
+    evaluate_low_stock_alert,
     record_stock_in,
     record_stock_out,
     transfer_stock,
@@ -26,7 +31,7 @@ from inventory.services import (
 
 
 class InventoryViewSet(TenantScopedMixin, viewsets.ModelViewSet):
-    """Manage stock balances and transactional stock-in/stock-out operations."""
+    """Manage stock balances, mutations, transfers, adjustments, and thresholds."""
 
     queryset = InventoryItem.objects.select_related("product").all()
     serializer_class = InventoryItemSerializer
@@ -134,6 +139,48 @@ class InventoryViewSet(TenantScopedMixin, viewsets.ModelViewSet):
                 "movement": StockMovementSerializer(movement).data,
             }
         )
+
+    @action(detail=False, methods=["get"], url_path="low-stock")
+    def low_stock(self, request: Request) -> Response:
+        qs = self.get_queryset().filter(
+            quantity__lte=F("reorder_level") + F("reserved_quantity")
+        )
+        return Response(InventoryItemSerializer(qs, many=True).data)
+
+    @action(detail=True, methods=["patch"], url_path="threshold")
+    def update_threshold(self, request: Request, pk=None) -> Response:
+        item = self.get_object()
+        serializer = ReorderThresholdSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        item.reorder_level = serializer.validated_data["reorder_level"]
+        if "max_stock_level" in serializer.validated_data:
+            item.max_stock_level = serializer.validated_data["max_stock_level"]
+        item.save(update_fields=["reorder_level", "max_stock_level", "updated_at"])
+        evaluate_low_stock_alert(item)
+        return Response(InventoryItemSerializer(item).data)
+
+
+class LowStockAlertViewSet(TenantScopedMixin, viewsets.ReadOnlyModelViewSet):
+    """View and resolve active low-stock replenishment alerts."""
+
+    queryset = LowStockAlert.objects.select_related("inventory_item__product").all()
+    serializer_class = LowStockAlertSerializer
+    permission_classes = [permissions.IsAuthenticated, HasRolePermission]
+    filterset_fields = ["severity", "is_resolved"]
+
+    @property
+    def required_capability(self) -> str:
+        if self.action == "resolve":
+            return "inventory:write"
+        return "inventory:read"
+
+    @action(detail=True, methods=["post"], url_path="resolve")
+    def resolve(self, request: Request, pk=None) -> Response:
+        alert = self.get_object()
+        alert.is_resolved = True
+        alert.resolved_at = timezone.now()
+        alert.save(update_fields=["is_resolved", "resolved_at"])
+        return Response(LowStockAlertSerializer(alert).data)
 
 
 class StockMovementViewSet(TenantScopedMixin, viewsets.ReadOnlyModelViewSet):

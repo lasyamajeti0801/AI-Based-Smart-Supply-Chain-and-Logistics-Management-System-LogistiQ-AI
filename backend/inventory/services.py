@@ -3,10 +3,61 @@
 from __future__ import annotations
 
 from django.db import transaction
+from django.utils import timezone
 from organizations.models import Organization
 from products.models import Product
 
-from inventory.models import InventoryItem, MovementType, StockMovement
+from inventory.models import (
+    AlertSeverity,
+    InventoryItem,
+    LowStockAlert,
+    MovementType,
+    StockMovement,
+)
+
+
+def evaluate_low_stock_alert(item: InventoryItem) -> LowStockAlert | None:
+    """Create, update, or auto-resolve a LowStockAlert based on available stock."""
+    avail = item.available_quantity
+    open_alert = LowStockAlert.objects.filter(inventory_item=item, is_resolved=False).first()
+    if avail > item.reorder_level:
+        if open_alert is not None:
+            open_alert.is_resolved = True
+            open_alert.resolved_at = timezone.now()
+            open_alert.save(update_fields=["is_resolved", "resolved_at"])
+        return None
+
+    if avail == 0:
+        severity = AlertSeverity.OUT_OF_STOCK
+    elif avail <= max(1, item.reorder_level // 2):
+        severity = AlertSeverity.CRITICAL
+    else:
+        severity = AlertSeverity.LOW
+
+    recommended = max(item.max_stock_level - avail, item.reorder_level * 2 - avail, 1)
+    if open_alert is not None:
+        open_alert.current_available = avail
+        open_alert.reorder_level = item.reorder_level
+        open_alert.recommended_order_qty = recommended
+        open_alert.severity = severity
+        open_alert.save(
+            update_fields=[
+                "current_available",
+                "reorder_level",
+                "recommended_order_qty",
+                "severity",
+            ]
+        )
+        return open_alert
+
+    return LowStockAlert.objects.create(
+        organization=item.organization,
+        inventory_item=item,
+        current_available=avail,
+        reorder_level=item.reorder_level,
+        recommended_order_qty=recommended,
+        severity=severity,
+    )
 
 
 class InsufficientStockError(ValueError):
@@ -52,6 +103,7 @@ def record_stock_in(
         notes=notes,
         performed_by=performed_by,
     )
+    evaluate_low_stock_alert(item)
     return item, movement
 
 
@@ -95,6 +147,7 @@ def record_stock_out(
         notes=notes,
         performed_by=performed_by,
     )
+    evaluate_low_stock_alert(item)
     return item, movement
 
 
@@ -166,6 +219,8 @@ def transfer_stock(
         notes=f"From {src_wh}: {notes}".strip(),
         performed_by=performed_by,
     )
+    evaluate_low_stock_alert(src_item)
+    evaluate_low_stock_alert(dst_item)
     return src_item, dst_item
 
 
@@ -210,4 +265,5 @@ def adjust_stock(
         notes=notes,
         performed_by=performed_by,
     )
+    evaluate_low_stock_alert(item)
     return item, movement
