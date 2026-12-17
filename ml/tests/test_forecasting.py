@@ -4,6 +4,7 @@ import numpy as np
 import pandas as pd
 
 from ml.evaluation.metrics import compute_regression_metrics
+from ml.forecasting.lstm_model import forecast_lstm
 from ml.forecasting.statistical import forecast_statistical
 from ml.forecasting.xgboost_model import forecast_xgboost
 from ml.preprocessing.sales_pipeline import preprocess_sales_data
@@ -56,3 +57,15 @@ def test_xgboost_forecast_trains_and_returns_feature_importances() -> None:
     assert all(v >= 0.0 for v in out.forecast_values)
     assert out.metrics["mae"] is not None
     assert abs(sum(out.feature_importances.values()) - 1.0) < 0.05
+
+
+def test_lstm_forecast_with_time_series_cv() -> None:
+    df = _build_synthetic_sales(50)
+    out = forecast_lstm(df, horizon=7, lookback=5, n_splits=3, epochs=15)
+
+    assert out.model_name == "lstm_forecaster"
+    assert len(out.cv_fold_metrics) >= 2
+    assert len(out.forecast_dates) == 7
+    assert len(out.forecast_values) == 7
+    assert all(v >= 0.0 for v in out.forecast_values)
+    assert out.metrics["rmse"] is not None
