@@ -3,7 +3,7 @@
 from products.models import Product
 from rest_framework import serializers
 
-from warehouses.models import BinAllocation, StorageLocation, Warehouse
+from warehouses.models import BinAllocation, PickingTask, StorageLocation, Warehouse
 
 
 class WarehouseSerializer(serializers.ModelSerializer):
@@ -99,3 +99,31 @@ class BinAllocationActionSerializer(serializers.Serializer):
         attrs["location_obj"] = loc
         attrs["product_obj"] = prod
         return attrs
+
+
+class PickingTaskSerializer(serializers.ModelSerializer):
+    warehouse_code = serializers.CharField(source="warehouse.code", read_only=True)
+
+    class Meta:
+        model = PickingTask
+        fields = (
+            "id",
+            "organization",
+            "warehouse",
+            "warehouse_code",
+            "order_reference",
+            "assigned_to",
+            "status",
+            "items",
+            "packing_notes",
+            "created_at",
+            "completed_at",
+        )
+        read_only_fields = ("id", "organization", "status", "created_at", "completed_at")
+
+    def validate_warehouse(self, value: Warehouse) -> Warehouse:
+        request = self.context.get("request")
+        org = getattr(getattr(request, "user", None), "organization", None)
+        if org and value.organization_id != org.id:
+            raise serializers.ValidationError("Warehouse belongs to another organization.")
+        return value
