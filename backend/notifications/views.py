@@ -11,8 +11,14 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from notifications.models import Notification, NotificationPreference
+from notifications.models import (
+    Notification,
+    NotificationCategory,
+    NotificationPreference,
+    NotificationSeverity,
+)
 from notifications.serializers import NotificationPreferenceSerializer, NotificationSerializer
+from notifications.services import dispatch_notification
 
 
 class NotificationViewSet(TenantScopedMixin, viewsets.ModelViewSet):
@@ -52,6 +58,30 @@ class NotificationViewSet(TenantScopedMixin, viewsets.ModelViewSet):
         now = timezone.now()
         updated = self.get_queryset().filter(is_read=False).update(is_read=True, read_at=now)
         return Response({"marked_read": updated}, status=status.HTTP_200_OK)
+
+    @action(detail=False, methods=["post"], url_path="dispatch")
+    def dispatch_alert(self, request: Request) -> Response:
+        title = str(request.data.get("title", "")).strip()
+        message = str(request.data.get("message", "")).strip()
+        if not title or not message:
+            return Response(
+                {"detail": "title and message are required."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        notif = dispatch_notification(
+            recipient=request.user,
+            title=title,
+            message=message,
+            category=str(request.data.get("category", NotificationCategory.SYSTEM)),
+            severity=str(request.data.get("severity", NotificationSeverity.INFO)),
+            action_url=str(request.data.get("action_url", "")),
+        )
+        if notif is None:
+            return Response({"dispatched": False, "detail": "Suppressed by user preferences."})
+        return Response(
+            {"dispatched": True, "notification": self.get_serializer(notif).data},
+            status=status.HTTP_201_CREATED,
+        )
 
 
 class NotificationPreferenceView(APIView):
