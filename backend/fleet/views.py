@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from accounts.permissions import HasRolePermission
+from django.db.models import Sum
 from django.utils import timezone
 from organizations.mixins import TenantScopedMixin
 from rest_framework import permissions, status, viewsets
@@ -10,8 +11,20 @@ from rest_framework.decorators import action
 from rest_framework.request import Request
 from rest_framework.response import Response
 
-from fleet.models import Driver, MaintenanceRecord, MaintenanceStatus, Vehicle, VehicleStatus
-from fleet.serializers import DriverSerializer, MaintenanceRecordSerializer, VehicleSerializer
+from fleet.models import (
+    Driver,
+    FuelLog,
+    MaintenanceRecord,
+    MaintenanceStatus,
+    Vehicle,
+    VehicleStatus,
+)
+from fleet.serializers import (
+    DriverSerializer,
+    FuelLogSerializer,
+    MaintenanceRecordSerializer,
+    VehicleSerializer,
+)
 
 
 class VehicleViewSet(TenantScopedMixin, viewsets.ModelViewSet):
@@ -106,3 +119,81 @@ class MaintenanceRecordViewSet(TenantScopedMixin, viewsets.ModelViewSet):
             record.vehicle.status = VehicleStatus.AVAILABLE
             record.vehicle.save(update_fields=["status", "updated_at"])
         return Response(self.get_serializer(record).data)
+
+
+class FuelLogViewSet(TenantScopedMixin, viewsets.ModelViewSet):
+    """Fuel consumption logs and operational fleet TCO analytics."""
+
+    queryset = FuelLog.objects.select_related("vehicle")
+    serializer_class = FuelLogSerializer
+    permission_classes = [permissions.IsAuthenticated, HasRolePermission]
+    filterset_fields = ["vehicle", "logged_date"]
+
+    @property
+    def required_capability(self) -> str:
+        if self.action in {"list", "retrieve", "cost_analytics"}:
+            return "fleet:read"
+        return "fleet:write"
+
+    def perform_create(self, serializer: FuelLogSerializer) -> None:
+        log = serializer.save(organization=self.request.user.organization)
+        if log.odometer_km > log.vehicle.odometer_km:
+            log.vehicle.odometer_km = log.odometer_km
+            log.vehicle.save(update_fields=["odometer_km", "updated_at"])
+
+    @action(detail=False, methods=["get"], url_path="cost-analytics")
+    def cost_analytics(self, request: Request) -> Response:
+        org = request.user.organization
+        fuel_qs = self.get_queryset()
+        maint_qs = MaintenanceRecord.objects.filter(organization=org)
+
+        fuel_aggs = fuel_qs.aggregate(
+            total_liters=Sum("liters"),
+            total_fuel_cost=Sum("total_cost"),
+            total_distance_km=Sum("distance_since_last_km"),
+        )
+        maint_aggs = maint_qs.aggregate(total_maintenance_cost=Sum("cost"))
+
+        total_liters = float(fuel_aggs["total_liters"] or 0.0)
+        total_fuel_cost = float(fuel_aggs["total_fuel_cost"] or 0.0)
+        total_distance_km = float(fuel_aggs["total_distance_km"] or 0.0)
+        total_maint_cost = float(maint_aggs["total_maintenance_cost"] or 0.0)
+        total_tco = round(total_fuel_cost + total_maint_cost, 2)
+
+        by_vehicle: list[dict] = []
+        for veh in Vehicle.objects.filter(organization=org).order_by("registration_number"):
+            vf = fuel_qs.filter(vehicle=veh).aggregate(
+                liters=Sum("liters"),
+                cost=Sum("total_cost"),
+                dist=Sum("distance_since_last_km"),
+            )
+            vm = maint_qs.filter(vehicle=veh).aggregate(cost=Sum("cost"))
+            v_fuel = float(vf["cost"] or 0.0)
+            v_maint = float(vm["cost"] or 0.0)
+            v_liters = float(vf["liters"] or 0.0)
+            v_dist = float(vf["dist"] or 0.0)
+            by_vehicle.append(
+                {
+                    "vehicle_id": str(veh.id),
+                    "registration_number": veh.registration_number,
+                    "make_model": veh.make_model,
+                    "fuel_cost": round(v_fuel, 2),
+                    "maintenance_cost": round(v_maint, 2),
+                    "total_operational_cost": round(v_fuel + v_maint, 2),
+                    "distance_km": round(v_dist, 1),
+                    "km_per_liter": round(v_dist / v_liters, 2) if v_liters > 0 else 0.0,
+                }
+            )
+
+        return Response(
+            {
+                "total_liters": round(total_liters, 2),
+                "total_fuel_cost": round(total_fuel_cost, 2),
+                "total_maintenance_cost": round(total_maint_cost, 2),
+                "total_operational_cost": total_tco,
+                "total_distance_km": round(total_distance_km, 1),
+                "avg_km_per_liter": round(total_distance_km / total_liters, 2) if total_liters > 0 else 0.0,
+                "cost_per_km": round(total_tco / total_distance_km, 3) if total_distance_km > 0 else 0.0,
+                "vehicles": by_vehicle,
+            }
+        )
