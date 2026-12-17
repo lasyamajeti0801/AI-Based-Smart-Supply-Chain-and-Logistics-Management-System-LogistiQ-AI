@@ -5,10 +5,13 @@ from decimal import Decimal
 import pytest
 from accounts.models import User, UserRole
 from django.db import IntegrityError, transaction
+from inventory.models import InventoryItem
+from inventory.services import record_stock_in
 from orders.models import Customer, SalesOrder, SalesOrderItem
 from organizations.models import Organization
 from products.models import Product
 from rest_framework.test import APIClient
+from warehouses.models import Warehouse
 
 
 @pytest.mark.django_db
@@ -91,3 +94,72 @@ def test_sales_order_creation_validation_and_customer_scoping() -> None:
     # Other customer cannot see buyer's order
     client.force_authenticate(user=other_cust_user)
     assert client.get("/api/orders/sales-orders/").data["count"] == 0
+
+
+@pytest.mark.django_db
+def test_order_stock_reservation_and_fulfillment_pipeline() -> None:
+    org = Organization.objects.create(name="Fulfillment Org")
+    mgr = User.objects.create_user(
+        email="fulfill@orders.test",
+        password="Password123!",
+        full_name="Fulfillment Mgr",
+        role=UserRole.WAREHOUSE_MANAGER,
+        organization=org,
+    )
+    wh = Warehouse.objects.create(organization=org, name="Order Hub", code="OH-1")
+    customer = Customer.objects.create(
+        organization=org, name="Retail Chain", code="RC-1", email="rc@test.io"
+    )
+    prod = Product.objects.create(
+        organization=org, sku="FUL-1", name="POS Terminal", selling_price=Decimal("200.00")
+    )
+    record_stock_in(organization=org, product=prod, warehouse_code="OH-1", quantity=15)
+
+    client = APIClient()
+    client.force_authenticate(user=mgr)
+
+    # Order exceeding available stock fails reservation cleanly
+    big_order = client.post(
+        "/api/orders/sales-orders/",
+        {
+            "order_number": "SO-BIG",
+            "customer": str(customer.id),
+            "warehouse": str(wh.id),
+            "items": [{"product": str(prod.id), "quantity": 25}],
+        },
+        format="json",
+    ).data
+    assert client.post(f"/api/orders/sales-orders/{big_order['id']}/reserve/").status_code == 400
+
+    order = client.post(
+        "/api/orders/sales-orders/",
+        {
+            "order_number": "SO-FUL-01",
+            "customer": str(customer.id),
+            "warehouse": str(wh.id),
+            "items": [{"product": str(prod.id), "quantity": 6}],
+        },
+        format="json",
+    ).data
+    order_id = order["id"]
+
+    res_resp = client.post(f"/api/orders/sales-orders/{order_id}/reserve/")
+    assert res_resp.status_code == 200
+    assert res_resp.data["status"] == "RESERVED"
+
+    inv = InventoryItem.objects.get(organization=org, product=prod, warehouse_code="OH-1")
+    assert inv.quantity == 15
+    assert inv.reserved_quantity == 6
+    assert inv.available_quantity == 9
+
+    ship_resp = client.post(f"/api/orders/sales-orders/{order_id}/ship/")
+    assert ship_resp.status_code == 200
+    assert ship_resp.data["status"] == "SHIPPED"
+
+    inv.refresh_from_db()
+    assert inv.quantity == 9
+    assert inv.reserved_quantity == 0
+
+    del_resp = client.post(f"/api/orders/sales-orders/{order_id}/deliver/")
+    assert del_resp.status_code == 200
+    assert del_resp.data["status"] == "DELIVERED"
