@@ -1,0 +1,98 @@
+"""Transactional inventory mutation services with row-level locking."""
+
+from __future__ import annotations
+
+from django.db import transaction
+from organizations.models import Organization
+from products.models import Product
+
+from inventory.models import InventoryItem, MovementType, StockMovement
+
+
+class InsufficientStockError(ValueError):
+    """Raised when stock-out or transfer exceeds available unreserved stock."""
+
+
+@transaction.atomic
+def record_stock_in(
+    *,
+    organization: Organization,
+    product: Product,
+    warehouse_code: str,
+    quantity: int,
+    performed_by=None,
+    reference_code: str = "",
+    notes: str = "",
+) -> tuple[InventoryItem, StockMovement]:
+    """Atomically increment stock balance and append a STOCK_IN ledger row."""
+    if quantity <= 0:
+        raise ValueError("Stock-in quantity must be positive.")
+    wh = warehouse_code.strip().upper() or "MAIN"
+    item, created = InventoryItem.objects.select_for_update().get_or_create(
+        organization=organization,
+        product=product,
+        warehouse_code=wh,
+        defaults={
+            "quantity": 0,
+            "reorder_level": product.reorder_level,
+        },
+    )
+    prev_qty = item.quantity
+    item.quantity = prev_qty + quantity
+    item.save(update_fields=["quantity", "updated_at"])
+
+    movement = StockMovement.objects.create(
+        organization=organization,
+        inventory_item=item,
+        movement_type=MovementType.STOCK_IN,
+        quantity_delta=quantity,
+        previous_quantity=prev_qty,
+        new_quantity=item.quantity,
+        reference_code=reference_code,
+        notes=notes,
+        performed_by=performed_by,
+    )
+    return item, movement
+
+
+@transaction.atomic
+def record_stock_out(
+    *,
+    organization: Organization,
+    product: Product,
+    warehouse_code: str,
+    quantity: int,
+    performed_by=None,
+    reference_code: str = "",
+    notes: str = "",
+) -> tuple[InventoryItem, StockMovement]:
+    """Atomically decrement stock balance if available unreserved stock permits."""
+    if quantity <= 0:
+        raise ValueError("Stock-out quantity must be positive.")
+    wh = warehouse_code.strip().upper() or "MAIN"
+    item = (
+        InventoryItem.objects.select_for_update()
+        .filter(organization=organization, product=product, warehouse_code=wh)
+        .first()
+    )
+    if item is None or item.available_quantity < quantity:
+        avail = item.available_quantity if item else 0
+        raise InsufficientStockError(
+            f"Insufficient available stock at {wh}: requested {quantity}, available {avail}."
+        )
+    prev_qty = item.quantity
+    item.quantity = prev_qty - quantity
+    item.save(update_fields=["quantity", "updated_at"])
+
+    movement = StockMovement.objects.create(
+        organization=organization,
+        inventory_item=item,
+        movement_type=MovementType.STOCK_OUT,
+        quantity_delta=-quantity,
+        previous_quantity=prev_qty,
+        new_quantity=item.quantity,
+        reference_code=reference_code,
+        notes=notes,
+        performed_by=performed_by,
+    )
+    return item, movement
