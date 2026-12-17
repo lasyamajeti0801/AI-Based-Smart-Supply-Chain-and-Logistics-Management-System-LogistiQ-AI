@@ -163,3 +163,71 @@ def test_order_stock_reservation_and_fulfillment_pipeline() -> None:
     del_resp = client.post(f"/api/orders/sales-orders/{order_id}/deliver/")
     assert del_resp.status_code == 200
     assert del_resp.data["status"] == "DELIVERED"
+
+
+@pytest.mark.django_db
+def test_order_cancellation_releases_stock_and_return_creates_refund() -> None:
+    org = Organization.objects.create(name="Returns Org")
+    mgr = User.objects.create_user(
+        email="ret@orders.test",
+        password="Password123!",
+        full_name="Returns Mgr",
+        role=UserRole.ORG_ADMIN,
+        organization=org,
+    )
+    wh = Warehouse.objects.create(organization=org, name="Returns Hub", code="RET-WH")
+    customer = Customer.objects.create(
+        organization=org, name="Return Buyer", code="RB-1", email="rb@test.io"
+    )
+    prod = Product.objects.create(
+        organization=org, sku="RET-1", name="Tablet Stand", selling_price=Decimal("50.00")
+    )
+    record_stock_in(organization=org, product=prod, warehouse_code="RET-WH", quantity=20)
+
+    client = APIClient()
+    client.force_authenticate(user=mgr)
+
+    # Order 1: reserve 5 then cancel -> reservation released back to 20 available
+    o1 = client.post(
+        "/api/orders/sales-orders/",
+        {
+            "order_number": "SO-CAN-1",
+            "customer": str(customer.id),
+            "warehouse": str(wh.id),
+            "items": [{"product": str(prod.id), "quantity": 5}],
+        },
+        format="json",
+    ).data
+    client.post(f"/api/orders/sales-orders/{o1['id']}/reserve/")
+    can_resp = client.post(f"/api/orders/sales-orders/{o1['id']}/cancel/")
+    assert can_resp.status_code == 200
+    assert can_resp.data["status"] == "CANCELLED"
+    inv = InventoryItem.objects.get(organization=org, product=prod, warehouse_code="RET-WH")
+    assert inv.reserved_quantity == 0
+    assert inv.available_quantity == 20
+
+    # Order 2: reserve -> ship -> deliver -> return with restock & refund
+    o2 = client.post(
+        "/api/orders/sales-orders/",
+        {
+            "order_number": "SO-RET-2",
+            "customer": str(customer.id),
+            "warehouse": str(wh.id),
+            "items": [{"product": str(prod.id), "quantity": 4}],
+        },
+        format="json",
+    ).data
+    client.post(f"/api/orders/sales-orders/{o2['id']}/reserve/")
+    client.post(f"/api/orders/sales-orders/{o2['id']}/ship/")
+    client.post(f"/api/orders/sales-orders/{o2['id']}/deliver/")
+
+    ret_resp = client.post(
+        f"/api/orders/sales-orders/{o2['id']}/return/",
+        {"rma_number": "RMA-2026-01", "reason": "Damaged box", "restock_items": True},
+        format="json",
+    )
+    assert ret_resp.status_code == 201
+    assert ret_resp.data["return"]["status"] == "RESTOCKED"
+    assert ret_resp.data["refund"]["amount"] == "200.00"
+    inv.refresh_from_db()
+    assert inv.quantity == 20
