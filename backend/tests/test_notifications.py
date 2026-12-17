@@ -2,8 +2,11 @@
 
 import pytest
 from accounts.models import User, UserRole
+from inventory.models import InventoryItem
 from notifications.models import NotificationCategory, NotificationSeverity
+from notifications.tasks import scan_low_stock_alerts_task, send_async_notification_task
 from organizations.models import Organization
+from products.models import Product
 from rest_framework.test import APIClient
 
 
@@ -92,4 +95,43 @@ def test_configurable_email_notification_dispatch(mailoutbox) -> None:
     assert suppressed.status_code == 200
     assert suppressed.data["dispatched"] is False
     assert len(mailoutbox) == 1
+
+
+@pytest.mark.django_db
+def test_celery_background_tasks_and_low_stock_scanner(mailoutbox) -> None:
+    org = Organization.objects.create(name="CeleryOrg")
+    inv_mgr = User.objects.create_user(
+        email="inv@celeryorg.com",
+        password="Password123!",
+        full_name="Inv Lead",
+        role=UserRole.INVENTORY_MANAGER,
+        organization=org,
+    )
+    prod = Product.objects.create(
+        organization=org,
+        sku="CEL-LOW-1",
+        name="Thermal Sensor",
+        reorder_level=25,
+    )
+    InventoryItem.objects.create(
+        organization=org,
+        product=prod,
+        warehouse_code="MAIN",
+        quantity=5,
+        reserved_quantity=0,
+        reorder_level=25,
+    )
+
+    scan_res = scan_low_stock_alerts_task.delay().get()
+    assert scan_res["alerts_dispatched"] == 1
+    assert len(mailoutbox) == 1
+    assert "CEL-LOW-1" in mailoutbox[0].subject
+
+    async_res = send_async_notification_task.delay(
+        recipient_id=str(inv_mgr.id),
+        title="Async Health Check",
+        message="Celery eager verification passed.",
+    ).get()
+    assert async_res["status"] == "sent"
+
 
