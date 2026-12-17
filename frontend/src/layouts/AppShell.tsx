@@ -1,38 +1,29 @@
 import { useState, type ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
-import {
-  LayoutDashboard,
-  Menu,
-  Moon,
-  Package,
-  Search,
-  Sun,
-  Truck,
-  Warehouse,
-} from "lucide-react";
+import { Bell, Building2, LayoutDashboard, LogOut, Menu, Moon, Search, Sun } from "lucide-react";
+import { useAuth } from "../context/AuthContext";
+import { ROLE_NAV_ITEMS } from "../utils/roleNavigation";
 
 interface AppShellProps {
   children: ReactNode;
 }
-
-const NAV_ITEMS = [
-  { to: "/", label: "Overview", icon: LayoutDashboard },
-  { to: "/inventory", label: "Inventory", icon: Package },
-  { to: "/warehouses", label: "Warehouses", icon: Warehouse },
-  { to: "/logistics", label: "Fleet & Routes", icon: Truck },
-];
 
 export function AppShell({ children }: AppShellProps) {
   const [collapsed, setCollapsed] = useState(false);
   const [darkMode, setDarkMode] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const location = useLocation();
+  const { user, logout } = useAuth();
 
   const toggleTheme = () => {
     const next = !darkMode;
     setDarkMode(next);
     document.documentElement.classList.toggle("dark", next);
   };
+
+  const visibleNav = ROLE_NAV_ITEMS.filter(
+    (item) => item.roles === "ALL" || (user && item.roles.includes(user.role)),
+  );
 
   return (
     <div className="flex min-h-screen bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
@@ -53,7 +44,7 @@ export function AppShell({ children }: AppShellProps) {
           </button>
         </div>
         <nav className="flex-1 space-y-1 p-2">
-          {NAV_ITEMS.map(({ to, label, icon: Icon }) => {
+          {visibleNav.map(({ to, label }) => {
             const active = location.pathname === to;
             return (
               <Link
@@ -65,7 +56,7 @@ export function AppShell({ children }: AppShellProps) {
                     : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
                 }`}
               >
-                <Icon className="h-5 w-5 shrink-0" />
+                <LayoutDashboard className="h-4 w-4 shrink-0" />
                 {!collapsed && <span>{label}</span>}
               </Link>
             );
@@ -85,6 +76,19 @@ export function AppShell({ children }: AppShellProps) {
             />
           </div>
           <div className="flex items-center gap-3">
+            {user?.organization && (
+              <span className="hidden items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-600 sm:inline-flex dark:border-slate-700 dark:text-slate-300">
+                <Building2 className="h-3.5 w-3.5 text-indigo-600" />
+                {user.organization.name}
+              </span>
+            )}
+            <Link
+              to="/notifications"
+              aria-label="Notifications"
+              className="rounded-lg border border-slate-200 p-2 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+            >
+              <Bell className="h-4 w-4" />
+            </Link>
             <button
               type="button"
               aria-label="Toggle theme"
@@ -93,12 +97,28 @@ export function AppShell({ children }: AppShellProps) {
             >
               {darkMode ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
             </button>
-            <Link
-              to="/login"
-              className="rounded-lg bg-indigo-600 px-3.5 py-1.5 text-sm font-medium text-white hover:bg-indigo-700"
-            >
-              Sign In
-            </Link>
+            {user ? (
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                  {user.full_name} ({user.role})
+                </span>
+                <button
+                  type="button"
+                  onClick={logout}
+                  aria-label="Sign Out"
+                  className="rounded-lg border border-slate-200 p-2 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                >
+                  <LogOut className="h-4 w-4" />
+                </button>
+              </div>
+            ) : (
+              <Link
+                to="/login"
+                className="rounded-lg bg-indigo-600 px-3.5 py-1.5 text-sm font-medium text-white hover:bg-indigo-700"
+              >
+                Sign In
+              </Link>
+            )}
           </div>
         </header>
         <main className="flex-1 p-6">{children}</main>
