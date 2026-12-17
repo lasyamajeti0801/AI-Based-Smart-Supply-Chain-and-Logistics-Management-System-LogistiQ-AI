@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import dataclasses
+
 from accounts.permissions import HasRolePermission
 from asgiref.sync import async_to_sync
 from channels.layers import get_channel_layer
 from django.db import transaction
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 from organizations.mixins import TenantScopedMixin
 from rest_framework import permissions, status, viewsets
 from rest_framework.decorators import action
@@ -14,6 +17,7 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 
 from ml.route_optimization.geo import haversine_km
+from shipments.eta import predict_shipment_eta
 from shipments.models import Shipment, ShipmentEvent, ShipmentStatus
 from shipments.serializers import ShipmentEventSerializer, ShipmentSerializer
 
@@ -29,7 +33,7 @@ class ShipmentViewSet(TenantScopedMixin, viewsets.ModelViewSet):
 
     @property
     def required_capability(self) -> str:
-        if self.action in {"list", "retrieve", "by_tracking"}:
+        if self.action in {"list", "retrieve", "by_tracking", "eta_prediction"}:
             return "shipments:read"
         return "shipments:write"
 
@@ -73,6 +77,8 @@ class ShipmentViewSet(TenantScopedMixin, viewsets.ModelViewSet):
             shipment.delivered_at = timezone.now()
             shipment.remaining_distance_km = 0.0
 
+        eta_res = predict_shipment_eta(shipment)
+        shipment.predicted_eta = parse_datetime(eta_res.predicted_eta)
         shipment.save()
 
         channel_layer = get_channel_layer()
@@ -87,6 +93,8 @@ class ShipmentViewSet(TenantScopedMixin, viewsets.ModelViewSet):
                         "current_lat": shipment.current_lat,
                         "current_lng": shipment.current_lng,
                         "remaining_distance_km": shipment.remaining_distance_km,
+                        "predicted_eta": eta_res.predicted_eta,
+                        "delay_risk_tier": eta_res.delay_risk_tier,
                         "location_name": event.location_name,
                         "event_type": event.event_type,
                     },
@@ -97,6 +105,15 @@ class ShipmentViewSet(TenantScopedMixin, viewsets.ModelViewSet):
             {
                 "event": ShipmentEventSerializer(event).data,
                 "shipment": self.get_serializer(shipment).data,
+                "eta_prediction": dataclasses.asdict(eta_res),
             },
             status=status.HTTP_201_CREATED,
         )
+
+    @action(detail=True, methods=["get"], url_path="eta-prediction")
+    def eta_prediction(self, request: Request, pk=None) -> Response:
+        shipment = self.get_object()
+        traffic = float(request.query_params.get("traffic_factor", 1.0))
+        weather = float(request.query_params.get("weather_factor", 1.0))
+        result = predict_shipment_eta(shipment, traffic_factor=traffic, weather_factor=weather)
+        return Response(dataclasses.asdict(result))

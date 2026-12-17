@@ -170,3 +170,35 @@ def test_websocket_shipment_tracking_stream() -> None:
     asyncio.run(_run_ws_checks())
 
 
+@pytest.mark.django_db
+def test_shipment_eta_and_delay_prediction_api() -> None:
+    org = Organization.objects.create(name="EtaOrg")
+    admin = User.objects.create_user(
+        email="eta@etaorg.com",
+        password="Password123!",
+        full_name="Ops Lead",
+        role=UserRole.ORG_ADMIN,
+        organization=org,
+    )
+    ship = Shipment.objects.create(
+        organization=org,
+        tracking_number="TRK-ETA-1",
+        origin_name="Austin",
+        destination_name="Houston",
+        total_distance_km=260.0,
+        remaining_distance_km=220.0,
+        average_speed_kmh=55.0,
+        scheduled_eta=timezone.now() + timedelta(hours=3),
+    )
+    client = APIClient()
+    client.force_authenticate(user=admin)
+
+    # Normal speed -> 220/55 = 4h vs 3h left -> ~60m delay -> DELAYED
+    resp = client.get(f"/api/shipments/{ship.id}/eta-prediction/?traffic_factor=1.2")
+    assert resp.status_code == 200
+    assert resp.data["delay_risk_tier"] == "DELAYED"
+    assert resp.data["delay_minutes"] > 30
+    assert resp.data["delay_probability"] > 0.6
+
+
+
