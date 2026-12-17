@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import random
+import numpy as np
 
 from ml.route_optimization.geo import (
     Waypoint,
@@ -82,11 +82,11 @@ def _decode_chromosome(
     return routes, unassigned, total_dist + penalty
 
 
-def _order_crossover(p1: list[int], p2: list[int], rng: random.Random) -> list[int]:
+def _order_crossover(p1: list[int], p2: list[int], rng: np.random.Generator) -> list[int]:
     n = len(p1)
     if n < 2:
         return p1[:]
-    a, b = sorted(rng.sample(range(n), 2))
+    a, b = sorted(int(v) for v in rng.choice(n, size=2, replace=False))
     child: list[int | None] = [None] * n
     child[a : b + 1] = p1[a : b + 1]
     used = set(p1[a : b + 1])
@@ -99,11 +99,11 @@ def _order_crossover(p1: list[int], p2: list[int], rng: random.Random) -> list[i
     return [int(g) for g in child]
 
 
-def _mutate(chrom: list[int], rng: random.Random, rate: float) -> list[int]:
+def _mutate(chrom: list[int], rng: np.random.Generator, rate: float) -> list[int]:
     out = chrom[:]
-    if len(out) >= 2 and rng.random() < rate:
-        i, j = sorted(rng.sample(range(len(out)), 2))
-        if rng.random() < 0.5:
+    if len(out) >= 2 and float(rng.random()) < rate:
+        i, j = sorted(int(v) for v in rng.choice(len(out), size=2, replace=False))
+        if float(rng.random()) < 0.5:
             out[i], out[j] = out[j], out[i]
         else:
             out[i : j + 1] = reversed(out[i : j + 1])
@@ -126,7 +126,7 @@ def solve_genetic_routes(
     if len(waypoints) < 2:
         raise ValueError("At least 1 depot and 1 customer stop are required.")
 
-    rng = random.Random(seed)
+    rng = np.random.default_rng(seed)
     dist_matrix = build_distance_matrix(waypoints)
     time_matrix = build_travel_time_matrix(dist_matrix, avg_speed_kmh=avg_speed_kmh)
 
@@ -163,8 +163,11 @@ def solve_genetic_routes(
         elite_count = max(2, population_size // 8)
         next_pop = [item[1][:] for item in scored[:elite_count]]
         while len(next_pop) < population_size:
-            t1 = min(rng.sample(scored, k=min(4, len(scored))), key=lambda x: x[0])[1]
-            t2 = min(rng.sample(scored, k=min(4, len(scored))), key=lambda x: x[0])[1]
+            k = min(4, len(scored))
+            idx1 = [int(x) for x in rng.choice(len(scored), size=k, replace=False)]
+            idx2 = [int(x) for x in rng.choice(len(scored), size=k, replace=False)]
+            t1 = min((scored[i] for i in idx1), key=lambda x: x[0])[1]
+            t2 = min((scored[i] for i in idx2), key=lambda x: x[0])[1]
             child = _order_crossover(t1, t2, rng)
             child = _mutate(child, rng, mutation_rate)
             next_pop.append(child)

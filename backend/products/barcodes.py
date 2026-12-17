@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 import secrets
-from xml.sax.saxutils import escape
+from html import escape
 
 
 def compute_ean13_check_digit(base12: str) -> str:
