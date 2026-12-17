@@ -34,6 +34,8 @@ ROLE_CAPABILITIES: dict[str, set[str]] = {
         "deliveries:write",
         "fleet:read",
         "fleet:write",
+        "shipments:read",
+        "shipments:write",
         "analytics:read",
         "audit:read",
         "ml:run",
@@ -48,6 +50,8 @@ ROLE_CAPABILITIES: dict[str, set[str]] = {
         "orders:write",
         "deliveries:read",
         "deliveries:write",
+        "shipments:read",
+        "shipments:write",
         "procurement:read",
     },
     UserRole.INVENTORY_MANAGER: {
