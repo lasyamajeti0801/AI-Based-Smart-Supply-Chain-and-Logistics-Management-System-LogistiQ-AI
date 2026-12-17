@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from deliveries.models import Delivery, DeliveryStatus
 from django.db.models import Avg, F, Sum
-from fleet.models import Vehicle, VehicleStatus
+from fleet.models import FuelLog, MaintenanceRecord, Vehicle, VehicleStatus
 from inventory.models import InventoryItem
-from orders.models import SalesOrder, SalesOrderStatus
+from orders.models import RefundRecord, RefundStatus, SalesOrder, SalesOrderItem, SalesOrderStatus
 from organizations.models import Organization
 from procurement.models import PurchaseOrder, PurchaseOrderStatus
 from shipments.models import Shipment, ShipmentStatus
@@ -99,4 +99,90 @@ def compute_centralized_overview(org: Organization) -> dict[str, object]:
             "total_vehicles": veh_qs.count(),
             "in_maintenance": veh_qs.filter(status=VehicleStatus.MAINTENANCE).count(),
         },
+    }
+
+
+def compute_financial_analytics(org: Organization) -> dict[str, object]:
+    """Compute revenue, refunds, procurement spend, fleet/freight costs, and net operating margin."""
+    gross_revenue = float(
+        SalesOrder.objects.filter(organization=org)
+        .exclude(status=SalesOrderStatus.CANCELLED)
+        .aggregate(s=Sum("total_amount"))["s"]
+        or 0.0
+    )
+    refunds = float(
+        RefundRecord.objects.filter(organization=org, status=RefundStatus.PROCESSED).aggregate(
+            s=Sum("amount")
+        )["s"]
+        or 0.0
+    )
+    net_revenue = max(0.0, gross_revenue - refunds)
+
+    # Compute COGS from actual product unit_cost * ordered quantity on non-cancelled orders
+    sold_items = (
+        SalesOrderItem.objects.filter(sales_order__organization=org)
+        .exclude(sales_order__status=SalesOrderStatus.CANCELLED)
+        .select_related("product")
+    )
+    cogs = sum(float(it.product.unit_cost) * it.quantity for it in sold_items)
+
+    procurement_spend = float(
+        PurchaseOrder.objects.filter(organization=org)
+        .exclude(status__in=[PurchaseOrderStatus.CANCELLED, PurchaseOrderStatus.REJECTED])
+        .aggregate(s=Sum("total_amount"))["s"]
+        or 0.0
+    )
+    fuel_cost = float(
+        FuelLog.objects.filter(organization=org).aggregate(s=Sum("total_cost"))["s"] or 0.0
+    )
+    maintenance_cost = float(
+        MaintenanceRecord.objects.filter(organization=org).aggregate(s=Sum("cost"))["s"] or 0.0
+    )
+    freight_cost = float(
+        Delivery.objects.filter(organization=org)
+        .exclude(status=DeliveryStatus.CANCELLED)
+        .aggregate(s=Sum("estimated_cost"))["s"]
+        or 0.0
+    )
+    total_operating_expense = round(procurement_spend + fuel_cost + maintenance_cost + freight_cost, 2)
+    gross_profit = round(net_revenue - cogs, 2)
+    net_margin = round(net_revenue - total_operating_expense, 2)
+
+    monthly_revenue: dict[str, float] = {}
+    for so in SalesOrder.objects.filter(organization=org).exclude(status=SalesOrderStatus.CANCELLED):
+        key = so.created_at.strftime("%Y-%m")
+        monthly_revenue[key] = round(monthly_revenue.get(key, 0.0) + float(so.total_amount), 2)
+
+    monthly_expense: dict[str, float] = {}
+    for po in PurchaseOrder.objects.filter(organization=org).exclude(
+        status__in=[PurchaseOrderStatus.CANCELLED, PurchaseOrderStatus.REJECTED]
+    ):
+        key = po.created_at.strftime("%Y-%m")
+        monthly_expense[key] = round(monthly_expense.get(key, 0.0) + float(po.total_amount), 2)
+
+    all_months = sorted(set(monthly_revenue.keys()) | set(monthly_expense.keys()))
+    monthly_series = [
+        {
+            "month": m,
+            "revenue": monthly_revenue.get(m, 0.0),
+            "expenditure": monthly_expense.get(m, 0.0),
+        }
+        for m in all_months
+    ]
+
+    return {
+        "gross_revenue": round(gross_revenue, 2),
+        "refunds": round(refunds, 2),
+        "net_revenue": round(net_revenue, 2),
+        "cogs": round(cogs, 2),
+        "gross_profit": gross_profit,
+        "expenditure_breakdown": {
+            "procurement": round(procurement_spend, 2),
+            "fleet_fuel": round(fuel_cost, 2),
+            "fleet_maintenance": round(maintenance_cost, 2),
+            "last_mile_freight": round(freight_cost, 2),
+        },
+        "total_operating_expense": total_operating_expense,
+        "net_operating_margin": net_margin,
+        "monthly_trend": monthly_series,
     }
